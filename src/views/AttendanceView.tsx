@@ -88,6 +88,8 @@ export function AttendanceView({
         editingAtt.name
       );
       setEditingAtt(null);
+    } catch {
+      // error toast handled by App
     } finally {
       setSavingAtt(false);
     }
@@ -116,6 +118,8 @@ export function AttendanceView({
         date: new Date().toISOString().slice(0, 10),
       });
       setRecordOpen(false);
+    } catch {
+      // error toast handled by App
     } finally {
       setSavingRec(false);
     }
@@ -183,8 +187,9 @@ export function AttendanceView({
           {canEdit && (
             <button
               type="button"
+              disabled={db.students.length === 0}
               onClick={openRecordModal}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" />
               Tambah Catatan

@@ -91,6 +91,8 @@ export function AkhlakView({ db, onSaveAkhlak }: AkhlakViewProps) {
       };
       await onSaveAkhlak(payload, editing.name);
       setEditing(null);
+    } catch {
+      // error toast handled by App
     } finally {
       setSaving(false);
     }

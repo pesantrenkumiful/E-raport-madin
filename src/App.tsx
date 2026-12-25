@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
@@ -32,7 +32,8 @@ import {
   WaliNote,
 } from './lib/types';
 import { getInitials, getRoleLabel, makeId } from './lib/helpers';
-import { testFirestoreConnection } from './lib/firebase';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { ADMIN_GOOGLE_EMAIL, auth, testFirestoreConnection } from './lib/firebase';
 import {
   deleteAccountDoc,
   deleteAnnouncementDoc,
@@ -118,13 +119,32 @@ function ERaportApp() {
     }, 3200);
   }, []);
 
+  const currentUserRef = useRef<Account | null>(null);
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  const waitForInitialAuth = useCallback(
+    () =>
+      new Promise<typeof auth.currentUser>((resolve) => {
+        const unsub = onAuthStateChanged(auth, (user) => {
+          unsub();
+          resolve(user);
+        });
+      }),
+    []
+  );
+
   const loadDataFromFirestore = useCallback(
-    async (silent = false) => {
+    async (silent = false, verifySession = false) => {
       if (!silent) setLoading(true);
       try {
-        const online = await testFirestoreConnection();
+        const [online, initialAuthUser] = await Promise.all([
+          testFirestoreConnection(),
+          verifySession ? waitForInitialAuth() : Promise.resolve(auth.currentUser),
+        ]);
         setOffline(!online);
-        const snapshot = await fetchAllData(currentUser?.id || null);
+        const snapshot = await fetchAllData(currentUserRef.current?.id || initialAuthUser?.uid || null);
         if (!snapshot) {
           setDb(null);
           setNeedsBootstrap(true);
@@ -132,9 +152,20 @@ function ERaportApp() {
           setDb(snapshot);
           setNeedsBootstrap(false);
           const savedUid = sessionStorage.getItem(SESSION_KEY);
-          if (savedUid && !currentUser) {
+          if (savedUid && !currentUserRef.current) {
             const restored = snapshot.accounts.find((a) => a.id === savedUid);
-            if (restored) setCurrentUser(restored);
+            if (!restored) {
+              sessionStorage.removeItem(SESSION_KEY);
+            } else if (restored.role === 'admin') {
+              const verifiedEmail = initialAuthUser?.email?.trim().toLowerCase() || '';
+              if (initialAuthUser?.emailVerified && verifiedEmail === ADMIN_GOOGLE_EMAIL.toLowerCase()) {
+                setCurrentUser(restored);
+              } else {
+                sessionStorage.removeItem(SESSION_KEY);
+              }
+            } else {
+              setCurrentUser(restored);
+            }
           }
         }
       } catch (err) {
@@ -144,14 +175,12 @@ function ERaportApp() {
         if (!silent) setLoading(false);
       }
     },
-    [addToast, currentUser]
+    [addToast, waitForInitialAuth]
   );
 
   useEffect(() => {
-    void loadDataFromFirestore();
-    // Initial boot load only
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void loadDataFromFirestore(false, true);
+  }, [loadDataFromFirestore]);
 
   async function handleBootstrap(): Promise<Account[] | null> {
     setBootstrapping(true);
@@ -182,19 +211,22 @@ function ERaportApp() {
       open: true,
       title: 'Keluar Aplikasi',
       message: 'Apakah Anda yakin ingin keluar dari sesi ini?',
-      onConfirm: () => {
+      onConfirm: async () => {
         sessionStorage.removeItem(SESSION_KEY);
+        if (auth.currentUser) {
+          try {
+            await signOut(auth);
+          } catch {
+            // ignore signOut failure during logout cleanup
+          }
+        }
         setCurrentUser(null);
         setConfirmState((prev) => ({ ...prev, open: false }));
       },
     });
   }
 
-  function pushAudit(log: DatabaseSnapshot['auditLog'][number]) {
-    setDb((prev) =>
-      prev ? { ...prev, auditLog: [log, ...prev.auditLog].slice(0, 100) } : prev
-    );
-  }
+
 
   async function handleToggleLock() {
     if (!db || !currentUser) return;
@@ -237,17 +269,22 @@ function ERaportApp() {
       body,
       date: new Date().toISOString().slice(0, 10),
     };
-    const log = await saveAnnouncementDoc(ann, currentUser.name);
-    setDb((prev) =>
-      prev
-        ? {
-            ...prev,
-            announcements: [ann, ...prev.announcements],
-            auditLog: [log, ...prev.auditLog].slice(0, 100),
-          }
-        : prev
-    );
-    addToast('Pengumuman berhasil ditambahkan.');
+    try {
+      const log = await saveAnnouncementDoc(ann, currentUser.name);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              announcements: [ann, ...prev.announcements],
+              auditLog: [log, ...prev.auditLog].slice(0, 100),
+            }
+          : prev
+      );
+      addToast('Pengumuman berhasil ditambahkan.');
+    } catch (err) {
+      addToast('Gagal menyimpan pengumuman ke Firebase.', 'error');
+      throw err;
+    }
   }
 
   function handleDeleteAnnouncement(ann: Announcement) {
@@ -270,6 +307,8 @@ function ERaportApp() {
               : prev
           );
           addToast('Pengumuman dihapus.', 'info');
+        } catch {
+          addToast('Gagal menghapus pengumuman.', 'error');
         } finally {
           setConfirmState((p) => ({ ...p, open: false, loading: false }));
         }
@@ -279,15 +318,20 @@ function ERaportApp() {
 
   async function handleSaveStudent(student: Student, isNew: boolean) {
     if (!currentUser) return;
-    const log = await saveStudentDoc(student, isNew, currentUser.name);
-    setDb((prev) => {
-      if (!prev) return prev;
-      const students = isNew
-        ? [...prev.students, student]
-        : prev.students.map((s) => (s.id === student.id ? student : s));
-      return { ...prev, students, auditLog: [log, ...prev.auditLog].slice(0, 100) };
-    });
-    addToast('Data santri berhasil disimpan ke Firebase.');
+    try {
+      const log = await saveStudentDoc(student, isNew, currentUser.name);
+      setDb((prev) => {
+        if (!prev) return prev;
+        const students = isNew
+          ? [...prev.students, student]
+          : prev.students.map((s) => (s.id === student.id ? student : s));
+        return { ...prev, students, auditLog: [log, ...prev.auditLog].slice(0, 100) };
+      });
+      addToast('Data santri berhasil disimpan ke Firebase.');
+    } catch (err) {
+      addToast('Gagal menyimpan data santri ke Firebase.', 'error');
+      throw err;
+    }
   }
 
   function handleDeleteStudent(student: Student) {
@@ -310,6 +354,8 @@ function ERaportApp() {
               : prev
           );
           addToast('Data santri dihapus.', 'info');
+        } catch {
+          addToast('Gagal menghapus data santri.', 'error');
         } finally {
           setConfirmState((p) => ({ ...p, open: false, loading: false }));
         }
@@ -319,17 +365,22 @@ function ERaportApp() {
 
   async function handleSaveClass(cls: ClassRoom, isNew: boolean) {
     if (!currentUser) return;
-    const log = await saveClassDoc(cls, isNew, currentUser.name);
-    setDb((prev) =>
-      prev
-        ? {
-            ...prev,
-            classes: isNew ? [...prev.classes, cls] : prev.classes.map((c) => (c.id === cls.id ? cls : c)),
-            auditLog: [log, ...prev.auditLog].slice(0, 100),
-          }
-        : prev
-    );
-    addToast('Data kelas disimpan.');
+    try {
+      const log = await saveClassDoc(cls, isNew, currentUser.name);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              classes: isNew ? [...prev.classes, cls] : prev.classes.map((c) => (c.id === cls.id ? cls : c)),
+              auditLog: [log, ...prev.auditLog].slice(0, 100),
+            }
+          : prev
+      );
+      addToast('Data kelas disimpan.');
+    } catch (err) {
+      addToast('Gagal menyimpan data kelas.', 'error');
+      throw err;
+    }
   }
 
   function handleDeleteClass(cls: ClassRoom) {
@@ -352,6 +403,8 @@ function ERaportApp() {
               : prev
           );
           addToast('Kelas dihapus.', 'info');
+        } catch {
+          addToast('Gagal menghapus kelas.', 'error');
         } finally {
           setConfirmState((p) => ({ ...p, open: false, loading: false }));
         }
@@ -361,17 +414,22 @@ function ERaportApp() {
 
   async function handleSaveTeacher(teacher: Teacher, isNew: boolean) {
     if (!currentUser) return;
-    const log = await saveTeacherDoc(teacher, isNew, currentUser.name);
-    setDb((prev) =>
-      prev
-        ? {
-            ...prev,
-            teachers: isNew ? [...prev.teachers, teacher] : prev.teachers.map((t) => (t.id === teacher.id ? teacher : t)),
-            auditLog: [log, ...prev.auditLog].slice(0, 100),
-          }
-        : prev
-    );
-    addToast('Data pengajar disimpan.');
+    try {
+      const log = await saveTeacherDoc(teacher, isNew, currentUser.name);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              teachers: isNew ? [...prev.teachers, teacher] : prev.teachers.map((t) => (t.id === teacher.id ? teacher : t)),
+              auditLog: [log, ...prev.auditLog].slice(0, 100),
+            }
+          : prev
+      );
+      addToast('Data pengajar disimpan.');
+    } catch (err) {
+      addToast('Gagal menyimpan data pengajar.', 'error');
+      throw err;
+    }
   }
 
   function handleDeleteTeacher(teacher: Teacher) {
@@ -394,6 +452,8 @@ function ERaportApp() {
               : prev
           );
           addToast('Pengajar dihapus.', 'info');
+        } catch {
+          addToast('Gagal menghapus data pengajar.', 'error');
         } finally {
           setConfirmState((p) => ({ ...p, open: false, loading: false }));
         }
@@ -403,17 +463,22 @@ function ERaportApp() {
 
   async function handleSaveSubject(subject: Subject, isNew: boolean) {
     if (!currentUser) return;
-    const log = await saveSubjectDoc(subject, isNew, currentUser.name);
-    setDb((prev) =>
-      prev
-        ? {
-            ...prev,
-            subjects: isNew ? [...prev.subjects, subject] : prev.subjects.map((m) => (m.id === subject.id ? subject : m)),
-            auditLog: [log, ...prev.auditLog].slice(0, 100),
-          }
-        : prev
-    );
-    addToast('Mata pelajaran disimpan.');
+    try {
+      const log = await saveSubjectDoc(subject, isNew, currentUser.name);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              subjects: isNew ? [...prev.subjects, subject] : prev.subjects.map((m) => (m.id === subject.id ? subject : m)),
+              auditLog: [log, ...prev.auditLog].slice(0, 100),
+            }
+          : prev
+      );
+      addToast('Mata pelajaran disimpan.');
+    } catch (err) {
+      addToast('Gagal menyimpan mata pelajaran.', 'error');
+      throw err;
+    }
   }
 
   function handleDeleteSubject(subject: Subject) {
@@ -436,6 +501,8 @@ function ERaportApp() {
               : prev
           );
           addToast('Mata pelajaran dihapus.', 'info');
+        } catch {
+          addToast('Gagal menghapus mata pelajaran.', 'error');
         } finally {
           setConfirmState((p) => ({ ...p, open: false, loading: false }));
         }
@@ -445,92 +512,126 @@ function ERaportApp() {
 
   async function handleSaveGrade(grade: Grade, studentName: string, subjectName: string, finalScore: number) {
     if (!currentUser) return;
-    const log = await saveGradeDoc(grade, studentName, subjectName, finalScore, currentUser.name);
-    setDb((prev) => {
-      if (!prev) return prev;
-      const idx = prev.grades.findIndex((g) => g.id === grade.id);
-      const grades = idx >= 0 ? prev.grades.map((g) => (g.id === grade.id ? grade : g)) : [...prev.grades, grade];
-      return { ...prev, grades, auditLog: [log, ...prev.auditLog].slice(0, 100) };
-    });
-    addToast(`Nilai ${studentName} disimpan (${finalScore}).`);
+    try {
+      const log = await saveGradeDoc(grade, studentName, subjectName, finalScore, currentUser.name);
+      setDb((prev) => {
+        if (!prev) return prev;
+        const idx = prev.grades.findIndex((g) => g.id === grade.id);
+        const grades = idx >= 0 ? prev.grades.map((g) => (g.id === grade.id ? grade : g)) : [...prev.grades, grade];
+        return { ...prev, grades, auditLog: [log, ...prev.auditLog].slice(0, 100) };
+      });
+      addToast(`Nilai ${studentName} disimpan (${finalScore}).`);
+    } catch (err) {
+      addToast('Gagal menyimpan nilai ke Firebase.', 'error');
+      throw err;
+    }
   }
 
   async function handleSaveAkhlak(akhlak: Akhlak, studentName: string) {
     if (!currentUser) return;
-    const log = await saveAkhlakDoc(akhlak, studentName, currentUser.name);
-    setDb((prev) => {
-      if (!prev) return prev;
-      const idx = prev.akhlak.findIndex((a) => a.id === akhlak.id);
-      const list = idx >= 0 ? prev.akhlak.map((a) => (a.id === akhlak.id ? akhlak : a)) : [...prev.akhlak, akhlak];
-      return { ...prev, akhlak: list, auditLog: [log, ...prev.auditLog].slice(0, 100) };
-    });
-    addToast('Penilaian akhlak disimpan.');
+    try {
+      const log = await saveAkhlakDoc(akhlak, studentName, currentUser.name);
+      setDb((prev) => {
+        if (!prev) return prev;
+        const idx = prev.akhlak.findIndex((a) => a.id === akhlak.id);
+        const list = idx >= 0 ? prev.akhlak.map((a) => (a.id === akhlak.id ? akhlak : a)) : [...prev.akhlak, akhlak];
+        return { ...prev, akhlak: list, auditLog: [log, ...prev.auditLog].slice(0, 100) };
+      });
+      addToast('Penilaian akhlak disimpan.');
+    } catch (err) {
+      addToast('Gagal menyimpan penilaian akhlak.', 'error');
+      throw err;
+    }
   }
 
   async function handleSaveAttendance(att: Attendance, studentName: string) {
     if (!currentUser) return;
-    const log = await saveAttendanceDoc(att, studentName, currentUser.name);
-    setDb((prev) => {
-      if (!prev) return prev;
-      const idx = prev.attendance.findIndex((a) => a.id === att.id);
-      const list = idx >= 0 ? prev.attendance.map((a) => (a.id === att.id ? att : a)) : [...prev.attendance, att];
-      return { ...prev, attendance: list, auditLog: [log, ...prev.auditLog].slice(0, 100) };
-    });
-    addToast('Data kehadiran disimpan.');
+    try {
+      const log = await saveAttendanceDoc(att, studentName, currentUser.name);
+      setDb((prev) => {
+        if (!prev) return prev;
+        const idx = prev.attendance.findIndex((a) => a.id === att.id);
+        const list = idx >= 0 ? prev.attendance.map((a) => (a.id === att.id ? att : a)) : [...prev.attendance, att];
+        return { ...prev, attendance: list, auditLog: [log, ...prev.auditLog].slice(0, 100) };
+      });
+      addToast('Data kehadiran disimpan.');
+    } catch (err) {
+      addToast('Gagal menyimpan data kehadiran.', 'error');
+      throw err;
+    }
   }
 
   async function handleSaveRecord(record: DisciplineRecord) {
     if (!currentUser) return;
-    const log = await saveRecordDoc(record, currentUser.name);
-    setDb((prev) =>
-      prev
-        ? { ...prev, records: [record, ...prev.records], auditLog: [log, ...prev.auditLog].slice(0, 100) }
-        : prev
-    );
-    addToast('Catatan kedisiplinan ditambahkan.');
+    try {
+      const log = await saveRecordDoc(record, currentUser.name);
+      setDb((prev) =>
+        prev
+          ? { ...prev, records: [record, ...prev.records], auditLog: [log, ...prev.auditLog].slice(0, 100) }
+          : prev
+      );
+      addToast('Catatan kedisiplinan ditambahkan.');
+    } catch (err) {
+      addToast('Gagal menambahkan catatan kedisiplinan.', 'error');
+      throw err;
+    }
   }
 
   function handleDeleteRecord(recordId: string) {
     if (!currentUser) return;
-    void deleteRecordDoc(recordId, currentUser.name).then((log) => {
-      setDb((prev) =>
-        prev
-          ? {
-              ...prev,
-              records: prev.records.filter((r) => r.id !== recordId),
-              auditLog: [log, ...prev.auditLog].slice(0, 100),
-            }
-          : prev
-      );
-      addToast('Catatan poin dihapus.', 'info');
-    });
+    void deleteRecordDoc(recordId, currentUser.name)
+      .then((log) => {
+        setDb((prev) =>
+          prev
+            ? {
+                ...prev,
+                records: prev.records.filter((r) => r.id !== recordId),
+                auditLog: [log, ...prev.auditLog].slice(0, 100),
+              }
+            : prev
+        );
+        addToast('Catatan poin dihapus.', 'info');
+      })
+      .catch(() => {
+        addToast('Gagal menghapus catatan poin.', 'error');
+      });
   }
 
   async function handleSaveWaliNote(wn: WaliNote, studentName: string) {
     if (!currentUser) return;
-    const log = await saveWaliNoteDoc(wn, studentName, currentUser.name);
-    setDb((prev) => {
-      if (!prev) return prev;
-      const idx = prev.waliNotes.findIndex((w) => w.id === wn.id);
-      const list = idx >= 0 ? prev.waliNotes.map((w) => (w.id === wn.id ? wn : w)) : [...prev.waliNotes, wn];
-      return { ...prev, waliNotes: list, auditLog: [log, ...prev.auditLog].slice(0, 100) };
-    });
-    addToast('Catatan wali kelas disimpan.');
+    try {
+      const log = await saveWaliNoteDoc(wn, studentName, currentUser.name);
+      setDb((prev) => {
+        if (!prev) return prev;
+        const idx = prev.waliNotes.findIndex((w) => w.id === wn.id);
+        const list = idx >= 0 ? prev.waliNotes.map((w) => (w.id === wn.id ? wn : w)) : [...prev.waliNotes, wn];
+        return { ...prev, waliNotes: list, auditLog: [log, ...prev.auditLog].slice(0, 100) };
+      });
+      addToast('Catatan wali kelas disimpan.');
+    } catch (err) {
+      addToast('Gagal menyimpan catatan wali kelas.', 'error');
+      throw err;
+    }
   }
 
   async function handleSaveAccount(account: Account, isNew: boolean) {
     if (!currentUser) return;
-    const log = await saveAccountDoc(account, isNew, currentUser.name);
-    setDb((prev) =>
-      prev
-        ? {
-            ...prev,
-            accounts: isNew ? [...prev.accounts, account] : prev.accounts.map((a) => (a.id === account.id ? account : a)),
-            auditLog: [log, ...prev.auditLog].slice(0, 100),
-          }
-        : prev
-    );
-    addToast('Akun pengguna berhasil disimpan.');
+    try {
+      const log = await saveAccountDoc(account, isNew, currentUser.name);
+      setDb((prev) =>
+        prev
+          ? {
+              ...prev,
+              accounts: isNew ? [...prev.accounts, account] : prev.accounts.map((a) => (a.id === account.id ? account : a)),
+              auditLog: [log, ...prev.auditLog].slice(0, 100),
+            }
+          : prev
+      );
+      addToast('Akun pengguna berhasil disimpan.');
+    } catch (err) {
+      addToast('Gagal menyimpan akun pengguna.', 'error');
+      throw err;
+    }
   }
 
   function handleDeleteAccount(account: Account) {
@@ -553,6 +654,8 @@ function ERaportApp() {
               : prev
           );
           addToast('Akun pengguna dihapus.', 'info');
+        } catch {
+          addToast('Gagal menghapus akun pengguna.', 'error');
         } finally {
           setConfirmState((p) => ({ ...p, open: false, loading: false }));
         }
@@ -560,11 +663,35 @@ function ERaportApp() {
     });
   }
 
+  function resolveRefreshedUser(accounts: Account[], prevUser: Account | null): Account | null {
+    const authEmail = auth.currentUser?.email?.trim().toLowerCase() || '';
+    if (prevUser?.role === 'admin' && auth.currentUser?.emailVerified && authEmail === ADMIN_GOOGLE_EMAIL.toLowerCase()) {
+      return (
+        accounts.find((a) => a.role === 'admin') || {
+          id: 'u1',
+          username: 'admin',
+          passwordHash: '',
+          name: auth.currentUser.displayName || prevUser.name,
+          role: 'admin',
+          linkedId: '',
+        }
+      );
+    }
+    return prevUser ? accounts.find((a) => a.id === prevUser.id) || null : null;
+  }
+
   async function handleRestoreSnapshot(snapshot: DatabaseSnapshot) {
     setLoading(true);
     try {
       const restored = await seedDatabaseToFirestore(snapshot, true);
       setDb(restored);
+      const nextUser = resolveRefreshedUser(restored.accounts, currentUser);
+      setCurrentUser(nextUser);
+      if (nextUser) {
+        sessionStorage.setItem(SESSION_KEY, nextUser.id);
+      } else {
+        sessionStorage.removeItem(SESSION_KEY);
+      }
       addToast('Database berhasil dipulihkan ke Firebase.');
       setCurrentView('dashboard');
     } catch {
@@ -584,22 +711,23 @@ function ERaportApp() {
         try {
           const seeded = await seedDatabaseToFirestore(undefined, true);
           setDb(seeded);
-          const refreshedUser = seeded.accounts.find((a) => a.username === currentUser?.username) || seeded.accounts[0];
+          const refreshedUser = resolveRefreshedUser(seeded.accounts, currentUser);
+          setCurrentUser(refreshedUser);
           if (refreshedUser) {
-            setCurrentUser(refreshedUser);
             sessionStorage.setItem(SESSION_KEY, refreshedUser.id);
+          } else {
+            sessionStorage.removeItem(SESSION_KEY);
           }
           addToast('Database berhasil dikembalikan ke awal.', 'info');
           setCurrentView('dashboard');
+        } catch {
+          addToast('Gagal mereset database Firebase.', 'error');
         } finally {
           setConfirmState((p) => ({ ...p, open: false, loading: false }));
         }
       },
     });
   }
-
-  // Silence unused helper warning if needed
-  void pushAudit;
 
   if (loading && !db) {
     return (
@@ -629,7 +757,8 @@ function ERaportApp() {
   }
 
   const allowedNav = NAV_ITEMS.filter((item) => item.roles.includes(currentUser.role));
-  const activeNav = NAV_ITEMS.find((item) => item.id === currentView) || allowedNav[0];
+  const safeView = allowedNav.some((item) => item.id === currentView) ? currentView : allowedNav[0].id;
+  const activeNav = allowedNav.find((item) => item.id === safeView) || allowedNav[0];
 
   return (
     <div className="flex min-h-screen bg-[#f4f6f5]">
@@ -757,7 +886,7 @@ function ERaportApp() {
         </header>
 
         <main className="print-container mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
-          {currentView === 'dashboard' && (
+          {safeView === 'dashboard' && (
             <DashboardView
               db={db}
               currentUser={currentUser}
@@ -767,7 +896,7 @@ function ERaportApp() {
               onDeleteAnnouncement={handleDeleteAnnouncement}
             />
           )}
-          {currentView === 'students' && (
+          {safeView === 'students' && (
             <StudentsView
               db={db}
               currentUser={currentUser}
@@ -776,7 +905,7 @@ function ERaportApp() {
               onToast={addToast}
             />
           )}
-          {currentView === 'classes' && (
+          {safeView === 'classes' && (
             <ClassesView
               db={db}
               currentUser={currentUser}
@@ -788,9 +917,9 @@ function ERaportApp() {
               onDeleteSubject={handleDeleteSubject}
             />
           )}
-          {currentView === 'grades' && <GradesView db={db} onSaveGrade={handleSaveGrade} />}
-          {currentView === 'akhlak' && <AkhlakView db={db} onSaveAkhlak={handleSaveAkhlak} />}
-          {currentView === 'attendance' && (
+          {safeView === 'grades' && <GradesView db={db} onSaveGrade={handleSaveGrade} />}
+          {safeView === 'akhlak' && <AkhlakView db={db} onSaveAkhlak={handleSaveAkhlak} />}
+          {safeView === 'attendance' && (
             <AttendanceView
               db={db}
               currentUser={currentUser}
@@ -799,10 +928,10 @@ function ERaportApp() {
               onDeleteRecord={handleDeleteRecord}
             />
           )}
-          {currentView === 'raport' && (
+          {safeView === 'raport' && (
             <RaportView db={db} currentUser={currentUser} onSaveWaliNote={handleSaveWaliNote} />
           )}
-          {currentView === 'settings' && (
+          {safeView === 'settings' && (
             <SettingsView
               db={db}
               currentUser={currentUser}

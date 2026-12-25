@@ -192,10 +192,10 @@ service cloud.firestore {
       allow get: if true;
     }
 
-    // NOTE: This app intentionally operates without Google Sign-In per user request.
+    // NOTE: Admin login uses Firebase Google Sign-In restricted to the official Admin email
+    // (Pesantrenku.Miful@gmail.com), while non-admin roles (kepala, ustaz, wali, santri)
+    // authenticate via Firestore username/SHA-256 credentials.
     // Strict schema, key, type, range, and ID-format validation is enforced on every write.
-    // Before public production deployment, enable Firebase Auth (Email/Password) and
-    // restrict these rules by request.auth and role membership.
 
     match /config/{configId} {
       allow get: if isValidId(configId);

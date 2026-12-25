@@ -1,5 +1,9 @@
 import { initializeApp } from 'firebase/app';
 import {
+  getAuth,
+  GoogleAuthProvider,
+} from 'firebase/auth';
+import {
   getFirestore,
   doc,
   getDocFromServer,
@@ -10,6 +14,12 @@ const app = initializeApp(firebaseConfig);
 
 // CRITICAL: Explicit firestoreDatabaseId required for AI Studio provisioned databases
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const auth = getAuth(app);
+export const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export const ADMIN_GOOGLE_EMAIL = 'pesantrenku.miful@gmail.com';
+
 export const firebaseMeta = {
   projectId: firebaseConfig.projectId,
   databaseId: firebaseConfig.firestoreDatabaseId,
@@ -45,8 +55,8 @@ export function handleFirestoreError(
     operationType,
     path,
     authInfo: {
-      userId: activeUserId ?? null,
-      authMode: 'firestore-username-password',
+      userId: auth.currentUser?.uid ?? activeUserId ?? null,
+      authMode: auth.currentUser ? 'firebase-google-admin' : 'firestore-username-password',
     },
   };
   console.error('Firestore Error:', JSON.stringify(errInfo));

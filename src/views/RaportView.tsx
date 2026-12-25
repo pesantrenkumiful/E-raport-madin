@@ -19,9 +19,15 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
   const [decisionText, setDecisionText] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
-  const studentId =
-    currentUser.role === 'santri' ? currentUser.linkedId : selectedId || db.students[0]?.id || '';
-  const student = db.students.find((s) => s.id === studentId) || db.students[0];
+  const isSantri = currentUser.role === 'santri';
+  const studentId = isSantri
+    ? currentUser.linkedId
+    : db.students.some((s) => s.id === selectedId)
+      ? selectedId
+      : db.students[0]?.id || '';
+  const student = isSantri
+    ? db.students.find((s) => s.id === studentId)
+    : db.students.find((s) => s.id === studentId) || db.students[0];
   const cls = db.classes.find((c) => c.id === student?.classId);
   const waliName = db.teachers.find((t) => t.id === cls?.waliId)?.name || '-';
   const sem = db.settings.semester;
@@ -36,7 +42,9 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
   if (!student) {
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-        Belum ada data santri untuk dicetak.
+        {isSantri
+          ? 'Akun santri ini belum ditautkan ke data santri. Hubungi Administrator pondok.'
+          : 'Belum ada data santri untuk dicetak.'}
       </div>
     );
   }
@@ -71,6 +79,7 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
 
   async function handleSaveNote(e: React.FormEvent) {
     e.preventDefault();
+    if (!student) return;
     setSavingNote(true);
     try {
       await onSaveWaliNote(
@@ -84,6 +93,8 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
         student.name
       );
       setNoteOpen(false);
+    } catch {
+      // error toast handled by App
     } finally {
       setSavingNote(false);
     }
@@ -228,7 +239,9 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
                 <tr><td className="border border-slate-400 px-2 py-1">Kedisiplinan Berjamaah</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.jamaah}</td></tr>
                 <tr><td className="border border-slate-400 px-2 py-1">Kedisiplinan Mengaji</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.mengaji}</td></tr>
                 <tr><td className="border border-slate-400 px-2 py-1">Kerapian & Kebersihan</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.rapi}</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Kesopanan & Tanggung Jawab</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.sopan}</td></tr>
+                <tr><td className="border border-slate-400 px-2 py-1">Kesopanan</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.sopan}</td></tr>
+                <tr><td className="border border-slate-400 px-2 py-1">Tanggung Jawab</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.tanggung}</td></tr>
+                <tr><td className="border border-slate-400 px-2 py-1">Keaktifan Kegiatan Pondok</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.aktif}</td></tr>
               </tbody>
             </table>
           </div>

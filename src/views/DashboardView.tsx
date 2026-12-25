@@ -99,6 +99,8 @@ export function DashboardView({
       setAnnTitle('');
       setAnnBody('');
       setAnnOpen(false);
+    } catch {
+      // error toast handled by App
     } finally {
       setSavingAnn(false);
     }

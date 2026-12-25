@@ -74,6 +74,8 @@ export function ClassesView({
     try {
       await onSaveClass({ id: makeId('c'), name: clName.trim(), level: clLevel.trim(), waliId: clWaliId }, true);
       setModalType(null);
+    } catch {
+      // error toast handled by App
     } finally {
       setSaving(false);
     }
@@ -85,6 +87,8 @@ export function ClassesView({
     try {
       await onSaveTeacher({ id: makeId('t'), nip: tcNip.trim(), name: tcName.trim(), specialty: tcSpec.trim() }, true);
       setModalType(null);
+    } catch {
+      // error toast handled by App
     } finally {
       setSaving(false);
     }
@@ -99,6 +103,8 @@ export function ClassesView({
         true
       );
       setModalType(null);
+    } catch {
+      // error toast handled by App
     } finally {
       setSaving(false);
     }

@@ -8,8 +8,10 @@ import {
   LogIn,
   User,
 } from 'lucide-react';
+import { signInWithPopup, signOut } from 'firebase/auth';
 import { Account } from '../lib/types';
 import { hashPassword } from '../lib/helpers';
+import { ADMIN_GOOGLE_EMAIL, auth, googleProvider } from '../lib/firebase';
 
 interface LoginViewProps {
   accounts: Account[];
@@ -20,13 +22,6 @@ interface LoginViewProps {
   onLoginSuccess: (user: Account) => void;
 }
 
-const DEMO_ACCOUNTS = [
-  { u: 'admin', p: 'admin123', label: 'Admin', note: 'admin / admin123', tone: 'border-emerald-200 bg-emerald-50/70 hover:bg-emerald-50 text-emerald-950' },
-  { u: 'kepala', p: 'kepala123', label: 'Kepala Pondok', note: 'kepala / kepala123', tone: 'border-amber-200 bg-amber-50/70 hover:bg-amber-50 text-amber-950' },
-  { u: 'ustaz', p: 'ustaz123', label: 'Ustaz / Ustazah', note: 'ustaz / ustaz123', tone: 'border-sky-200 bg-sky-50/70 hover:bg-sky-50 text-sky-950' },
-  { u: 'wali', p: 'wali123', label: 'Wali Kelas', note: 'wali / wali123', tone: 'border-indigo-200 bg-indigo-50/70 hover:bg-indigo-50 text-indigo-950' },
-  { u: 'santri', p: 'santri123', label: 'Santri / Orang Tua', note: 'santri / santri123 (Ahmad Fauzi)', tone: 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-900 col-span-2' },
-];
 
 export function LoginView({
   accounts,
@@ -66,6 +61,10 @@ export function LoginView({
         setError('Username atau kata sandi tidak sesuai.');
         return;
       }
+      if (matched.role === 'admin') {
+        setError('Khusus akun Admin, silakan masuk menggunakan tombol Masuk Admin dengan Google di bawah.');
+        return;
+      }
       onLoginSuccess(matched);
     } finally {
       setSubmitting(false);
@@ -77,10 +76,61 @@ export function LoginView({
     void performLogin(username, password);
   }
 
-  function handleQuickLogin(u: string, p: string) {
-    setUsername(u);
-    setPassword(p);
-    void performLogin(u, p);
+  async function handleAdminGoogleLogin() {
+    setError('');
+    setSubmitting(true);
+    try {
+      const result = await signInWithPopup(auth, googleProvider);
+      const email = result.user.email?.trim().toLowerCase() || '';
+      if (!result.user.emailVerified || email !== ADMIN_GOOGLE_EMAIL.toLowerCase()) {
+        try {
+          await signOut(auth);
+        } catch {
+          // ignore cleanup failure
+        }
+        setError('Akses ditolak. Hanya akun Google Admin resmi yang dapat masuk sebagai Administrator.');
+        return;
+      }
+
+      let pool = accounts;
+      if (needsBootstrap || pool.length === 0) {
+        const seeded = await onBootstrap();
+        if (!seeded || seeded.length === 0) {
+          setError('Gagal menyiapkan data awal ke Firebase Firestore. Coba beberapa saat lagi.');
+          return;
+        }
+        pool = seeded;
+      }
+
+      const existingAdmin = pool.find((acc) => acc.role === 'admin');
+      const adminUser: Account = existingAdmin || {
+        id: 'u1',
+        username: 'admin',
+        passwordHash: '',
+        name: result.user.displayName || 'Administrator Sistem',
+        role: 'admin',
+        linkedId: '',
+      };
+      onLoginSuccess(adminUser);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return;
+      }
+      if (code === 'auth/popup-blocked') {
+        setError('Popup login Google diblokir oleh browser. Izinkan popup untuk situs ini lalu coba kembali.');
+      } else if (code === 'auth/unauthorized-domain') {
+        setError('Domain situs ini belum diizinkan pada konfigurasi Firebase Authentication.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setError('Metode masuk Google belum diaktifkan di proyek Firebase Anda.');
+      } else if (code === 'auth/network-request-failed') {
+        setError('Koneksi jaringan bermasalah saat menghubungi Google. Periksa internet lalu coba kembali.');
+      } else {
+        setError('Gagal masuk dengan akun Google. Pastikan popup tidak diblokir dan coba kembali.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -147,7 +197,7 @@ export function LoginView({
               Masuk ke Sistem
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Gunakan username dan kata sandi akun Anda tanpa perlu menautkan akun Google.
+              Gunakan username dan kata sandi untuk Kepala Pondok, Ustaz/Ustazah, Wali Kelas, atau Santri. Khusus Admin, masuk menggunakan akun Google.
             </p>
           </div>
 
@@ -187,7 +237,7 @@ export function LoginView({
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Contoh: admin"
+                  placeholder="Contoh: ustaz / wali / santri"
                   autoComplete="username"
                   className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 outline-none transition focus:border-[#064e3b] focus:ring-2 focus:ring-[#064e3b]/15"
                 />
@@ -239,24 +289,22 @@ export function LoginView({
 
           <div className="mt-6 border-t border-slate-200 pt-5">
             <p className="mb-3 text-xs font-semibold text-slate-500">
-              Akses Cepat Akun Demo (5 Hak Akses)
+              Khusus Administrator Sistem
             </p>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.u}
-                  type="button"
-                  disabled={submitting || bootstrapping}
-                  onClick={() => handleQuickLogin(acc.u, acc.p)}
-                  className={`rounded-xl border px-3 py-2 text-left transition disabled:opacity-60 ${acc.tone} ${
-                    acc.u === 'santri' ? 'col-span-2 sm:col-span-2' : ''
-                  }`}
-                >
-                  <div className="text-xs font-bold leading-tight">{acc.label}</div>
-                  <div className="mt-0.5 font-mono text-[10px] opacity-75">{acc.note}</div>
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              disabled={submitting || bootstrapping}
+              onClick={() => void handleAdminGoogleLogin()}
+              className="flex w-full items-center justify-center gap-2.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition hover:border-slate-400 hover:bg-slate-50 disabled:opacity-60"
+            >
+              <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+              </svg>
+              <span>Masuk Admin dengan Google</span>
+            </button>
           </div>
         </div>
       </div>

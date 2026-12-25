@@ -98,6 +98,9 @@ export function StudentsView({
     e.preventDefault();
     setSaving(true);
     try {
+      const resolvedClassId = db.classes.some((c) => c.id === classId)
+        ? classId
+        : db.classes[0]?.id || '';
       const payload: Student = {
         id: editing?.id || makeId('s'),
         nis: nis.trim(),
@@ -105,7 +108,7 @@ export function StudentsView({
         birthPlace: birthPlace.trim(),
         birthDate,
         gender,
-        classId,
+        classId: resolvedClassId,
         parentName: parentName.trim(),
         status,
         address: address.trim(),
@@ -113,6 +116,8 @@ export function StudentsView({
       };
       await onSaveStudent(payload, !editing);
       setModalOpen(false);
+    } catch {
+      // error toast handled by App
     } finally {
       setSaving(false);
     }
@@ -298,12 +303,16 @@ export function StudentsView({
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Kelas</label>
-            <select value={classId} onChange={(e) => setClassId(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]">
-              {db.classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
+            <select value={db.classes.some((c) => c.id === classId) ? classId : db.classes[0]?.id || ''} onChange={(e) => setClassId(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]">
+              {db.classes.length === 0 ? (
+                <option value="">Belum ada kelas</option>
+              ) : (
+                db.classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))
+              )}
             </select>
           </div>
           <div>

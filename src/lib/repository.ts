@@ -103,11 +103,66 @@ export async function fetchAllData(activeUserId?: string | null): Promise<Databa
   }
 }
 
+const BATCH_CHUNK_SIZE = 400;
+
+type BatchOp = { type: 'delete'; ref: ReturnType<typeof doc> } | { type: 'set'; ref: ReturnType<typeof doc>; data: Record<string, unknown> };
+
+async function commitInChunks(ops: BatchOp[]): Promise<void> {
+  for (let i = 0; i < ops.length; i += BATCH_CHUNK_SIZE) {
+    const chunk = ops.slice(i, i + BATCH_CHUNK_SIZE);
+    const batch = writeBatch(db);
+    chunk.forEach((op) => {
+      if (op.type === 'delete') {
+        batch.delete(op.ref);
+      } else {
+        batch.set(op.ref, op.data);
+      }
+    });
+    await batch.commit();
+  }
+}
+
+function normAkhlak(val: unknown): 'A' | 'B' | 'C' {
+  return val === 'A' || val === 'B' || val === 'C' ? val : 'B';
+}
+
+function normRole(val: unknown): Account['role'] {
+  if (val === 'admin' || val === 'kepala' || val === 'ustaz' || val === 'wali' || val === 'santri') {
+    return val;
+  }
+  return 'santri';
+}
+
 export async function seedDatabaseToFirestore(
   snapshotInput?: DatabaseSnapshot,
   wipeExisting = false
 ): Promise<DatabaseSnapshot> {
-  const snapshot = snapshotInput || (await buildSeedSnapshot());
+  const raw = snapshotInput || (await buildSeedSnapshot());
+  const snapshot: DatabaseSnapshot = {
+    settings: {
+      schoolName: clampStr(raw.settings.schoolName, 150) || 'Pondok Pesantren Miftahul Ulum Kalisat',
+      shortName: clampStr(raw.settings.shortName, 80) || 'PP Miftahul Ulum Kalisat',
+      address: clampStr(raw.settings.address, 300) || '-',
+      academicYear: clampStr(raw.settings.academicYear, 20) || '2026/2027',
+      semester: raw.settings.semester === 'Genap' ? 'Genap' : 'Ganjil',
+      headmaster: clampStr(raw.settings.headmaster, 120) || '-',
+      raportLocked: Boolean(raw.settings.raportLocked),
+      city: clampStr(raw.settings.city, 80) || 'Kalisat',
+      initialized: true,
+    },
+    accounts: Array.isArray(raw.accounts) ? raw.accounts : [],
+    teachers: Array.isArray(raw.teachers) ? raw.teachers : [],
+    classes: Array.isArray(raw.classes) ? raw.classes : [],
+    subjects: Array.isArray(raw.subjects) ? raw.subjects : [],
+    students: Array.isArray(raw.students) ? raw.students : [],
+    grades: Array.isArray(raw.grades) ? raw.grades : [],
+    akhlak: Array.isArray(raw.akhlak) ? raw.akhlak : [],
+    attendance: Array.isArray(raw.attendance) ? raw.attendance : [],
+    records: Array.isArray(raw.records) ? raw.records : [],
+    waliNotes: Array.isArray(raw.waliNotes) ? raw.waliNotes : [],
+    announcements: Array.isArray(raw.announcements) ? raw.announcements : [],
+    auditLog: Array.isArray(raw.auditLog) ? raw.auditLog : [],
+  };
 
   try {
     if (wipeExisting) {
@@ -126,177 +181,219 @@ export async function seedDatabaseToFirestore(
         'auditLog',
       ];
       for (const name of colNames) {
-        const snap = await getDocs(query(collection(db, name), limit(500)));
-        if (!snap.empty) {
-          const delBatch = writeBatch(db);
-          snap.docs.forEach((d) => delBatch.delete(d.ref));
-          await delBatch.commit();
+        while (true) {
+          const snap = await getDocs(query(collection(db, name), limit(BATCH_CHUNK_SIZE)));
+          if (snap.empty) break;
+          await commitInChunks(snap.docs.map((d) => ({ type: 'delete', ref: d.ref })));
+          if (snap.size < BATCH_CHUNK_SIZE) break;
         }
       }
     }
 
-    const batch = writeBatch(db);
-    batch.set(SETTINGS_DOC, {
-      schoolName: clampStr(snapshot.settings.schoolName, 150),
-      shortName: clampStr(snapshot.settings.shortName, 80),
-      address: clampStr(snapshot.settings.address, 300),
-      academicYear: clampStr(snapshot.settings.academicYear, 20),
-      semester: snapshot.settings.semester === 'Genap' ? 'Genap' : 'Ganjil',
-      headmaster: clampStr(snapshot.settings.headmaster, 120),
-      raportLocked: Boolean(snapshot.settings.raportLocked),
-      city: clampStr(snapshot.settings.city, 80),
-      initialized: true,
+    const setOps: BatchOp[] = [];
+    setOps.push({
+      type: 'set',
+      ref: SETTINGS_DOC,
+      data: { ...snapshot.settings },
     });
 
     snapshot.accounts.forEach((a) => {
       const id = sanitizeId(a.id);
-      batch.set(doc(db, 'accounts', id), {
-        id,
-        username: clampStr(a.username, 50),
-        passwordHash: clampStr(a.passwordHash, 128),
-        name: clampStr(a.name, 120),
-        role: a.role,
-        linkedId: clampStr(a.linkedId, 128),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'accounts', id),
+        data: {
+          id,
+          username: clampStr(a.username, 50),
+          passwordHash: clampStr(a.passwordHash, 128),
+          name: clampStr(a.name, 120),
+          role: normRole(a.role),
+          linkedId: clampStr(a.linkedId, 128),
+        },
       });
     });
 
     snapshot.teachers.forEach((t) => {
       const id = sanitizeId(t.id);
-      batch.set(doc(db, 'teachers', id), {
-        id,
-        nip: clampStr(t.nip, 40),
-        name: clampStr(t.name, 120),
-        specialty: clampStr(t.specialty, 150),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'teachers', id),
+        data: {
+          id,
+          nip: clampStr(t.nip, 40),
+          name: clampStr(t.name, 120),
+          specialty: clampStr(t.specialty, 150),
+        },
       });
     });
 
     snapshot.classes.forEach((c) => {
       const id = sanitizeId(c.id);
-      batch.set(doc(db, 'classes', id), {
-        id,
-        name: clampStr(c.name, 80),
-        level: clampStr(c.level, 60),
-        waliId: clampStr(c.waliId, 128),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'classes', id),
+        data: {
+          id,
+          name: clampStr(c.name, 80),
+          level: clampStr(c.level, 60),
+          waliId: clampStr(c.waliId, 128),
+        },
       });
     });
 
     snapshot.subjects.forEach((m) => {
       const id = sanitizeId(m.id);
-      batch.set(doc(db, 'subjects', id), {
-        id,
-        code: clampStr(m.code, 16),
-        name: clampStr(m.name, 100),
-        kkm: clampNum(m.kkm, 0, 100),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'subjects', id),
+        data: {
+          id,
+          code: clampStr(m.code, 16),
+          name: clampStr(m.name, 100),
+          kkm: clampNum(m.kkm, 0, 100),
+        },
       });
     });
 
     snapshot.students.forEach((s) => {
       const id = sanitizeId(s.id);
-      batch.set(doc(db, 'students', id), {
-        id,
-        nis: clampStr(s.nis, 32),
-        name: clampStr(s.name, 120),
-        birthPlace: clampStr(s.birthPlace, 80),
-        birthDate: clampStr(s.birthDate, 20),
-        gender: s.gender === 'P' ? 'P' : 'L',
-        address: clampStr(s.address, 300),
-        parentName: clampStr(s.parentName, 120),
-        classId: clampStr(s.classId, 128),
-        status: s.status === 'Lulus' || s.status === 'Pindah' ? s.status : 'Aktif',
-        photo: clampStr(s.photo, 120000),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'students', id),
+        data: {
+          id,
+          nis: clampStr(s.nis, 32),
+          name: clampStr(s.name, 120),
+          birthPlace: clampStr(s.birthPlace, 80),
+          birthDate: clampStr(s.birthDate, 20),
+          gender: s.gender === 'P' ? 'P' : 'L',
+          address: clampStr(s.address, 300),
+          parentName: clampStr(s.parentName, 120),
+          classId: clampStr(s.classId, 128),
+          status: s.status === 'Lulus' || s.status === 'Pindah' ? s.status : 'Aktif',
+          photo: clampStr(s.photo, 120000),
+        },
       });
     });
 
     snapshot.grades.forEach((g) => {
       const id = sanitizeId(g.id);
-      batch.set(doc(db, 'grades', id), {
-        id,
-        studentId: sanitizeId(g.studentId),
-        subjectId: sanitizeId(g.subjectId),
-        semester: g.semester === 'Genap' ? 'Genap' : 'Ganjil',
-        tugas: clampNum(g.tugas, 0, 100),
-        harian: clampNum(g.harian, 0, 100),
-        uts: clampNum(g.uts, 0, 100),
-        uas: clampNum(g.uas, 0, 100),
-        praktik: clampNum(g.praktik, 0, 100),
-        desc: clampStr(g.desc, 500),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'grades', id),
+        data: {
+          id,
+          studentId: sanitizeId(g.studentId),
+          subjectId: sanitizeId(g.subjectId),
+          semester: g.semester === 'Genap' ? 'Genap' : 'Ganjil',
+          tugas: clampNum(g.tugas, 0, 100),
+          harian: clampNum(g.harian, 0, 100),
+          uts: clampNum(g.uts, 0, 100),
+          uas: clampNum(g.uas, 0, 100),
+          praktik: clampNum(g.praktik, 0, 100),
+          desc: clampStr(g.desc, 500),
+        },
       });
     });
 
     snapshot.akhlak.forEach((a) => {
       const id = sanitizeId(a.id);
-      batch.set(doc(db, 'akhlak', id), {
-        id,
-        studentId: sanitizeId(a.studentId),
-        semester: a.semester === 'Genap' ? 'Genap' : 'Ganjil',
-        guru: a.guru,
-        ortu: a.ortu,
-        jamaah: a.jamaah,
-        mengaji: a.mengaji,
-        rapi: a.rapi,
-        sopan: a.sopan,
-        tanggung: a.tanggung,
-        aktif: a.aktif,
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'akhlak', id),
+        data: {
+          id,
+          studentId: sanitizeId(a.studentId),
+          semester: a.semester === 'Genap' ? 'Genap' : 'Ganjil',
+          guru: normAkhlak(a.guru),
+          ortu: normAkhlak(a.ortu),
+          jamaah: normAkhlak(a.jamaah),
+          mengaji: normAkhlak(a.mengaji),
+          rapi: normAkhlak(a.rapi),
+          sopan: normAkhlak(a.sopan),
+          tanggung: normAkhlak(a.tanggung),
+          aktif: normAkhlak(a.aktif),
+        },
       });
     });
 
     snapshot.attendance.forEach((att) => {
       const id = sanitizeId(att.id);
-      batch.set(doc(db, 'attendance', id), {
-        id,
-        studentId: sanitizeId(att.studentId),
-        semester: att.semester === 'Genap' ? 'Genap' : 'Ganjil',
-        sakit: Math.round(clampNum(att.sakit, 0, 366)),
-        izin: Math.round(clampNum(att.izin, 0, 366)),
-        alpa: Math.round(clampNum(att.alpa, 0, 366)),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'attendance', id),
+        data: {
+          id,
+          studentId: sanitizeId(att.studentId),
+          semester: att.semester === 'Genap' ? 'Genap' : 'Ganjil',
+          sakit: Math.round(clampNum(att.sakit, 0, 366)),
+          izin: Math.round(clampNum(att.izin, 0, 366)),
+          alpa: Math.round(clampNum(att.alpa, 0, 366)),
+        },
       });
     });
 
     snapshot.records.forEach((r) => {
       const id = sanitizeId(r.id);
-      batch.set(doc(db, 'records', id), {
-        id,
-        studentId: sanitizeId(r.studentId),
-        type: r.type === 'Pelanggaran' ? 'Pelanggaran' : 'Prestasi',
-        desc: clampStr(r.desc, 400),
-        points: clampNum(r.points, -500, 500),
-        date: clampStr(r.date, 20),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'records', id),
+        data: {
+          id,
+          studentId: sanitizeId(r.studentId),
+          type: r.type === 'Pelanggaran' ? 'Pelanggaran' : 'Prestasi',
+          desc: clampStr(r.desc, 400),
+          points: clampNum(r.points, -500, 500),
+          date: clampStr(r.date, 20),
+        },
       });
     });
 
     snapshot.waliNotes.forEach((wn) => {
       const id = sanitizeId(wn.id);
-      batch.set(doc(db, 'waliNotes', id), {
-        id,
-        studentId: sanitizeId(wn.studentId),
-        semester: wn.semester === 'Genap' ? 'Genap' : 'Ganjil',
-        note: clampStr(wn.note, 1000),
-        decision: clampStr(wn.decision, 200),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'waliNotes', id),
+        data: {
+          id,
+          studentId: sanitizeId(wn.studentId),
+          semester: wn.semester === 'Genap' ? 'Genap' : 'Ganjil',
+          note: clampStr(wn.note, 1000),
+          decision: clampStr(wn.decision, 200),
+        },
       });
     });
 
     snapshot.announcements.forEach((ann) => {
       const id = sanitizeId(ann.id);
-      batch.set(doc(db, 'announcements', id), {
-        id,
-        title: clampStr(ann.title, 160),
-        body: clampStr(ann.body, 1500),
-        date: clampStr(ann.date, 20),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'announcements', id),
+        data: {
+          id,
+          title: clampStr(ann.title, 160),
+          body: clampStr(ann.body, 1500),
+          date: clampStr(ann.date, 20),
+        },
       });
     });
 
     snapshot.auditLog.forEach((log) => {
       const id = sanitizeId(log.id);
-      batch.set(doc(db, 'auditLog', id), {
-        id,
-        time: clampStr(log.time, 32),
-        user: clampStr(log.user, 120),
-        action: clampStr(log.action, 300),
-        createdAtMs: Number(log.createdAtMs) || Date.now(),
+      setOps.push({
+        type: 'set',
+        ref: doc(db, 'auditLog', id),
+        data: {
+          id,
+          time: clampStr(log.time, 32),
+          user: clampStr(log.user, 120),
+          action: clampStr(log.action, 300),
+          createdAtMs: Number(log.createdAtMs) || Date.now(),
+        },
       });
     });
 
-    await batch.commit();
+    await commitInChunks(setOps);
     return snapshot;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'seed', 'bootstrap');
@@ -332,10 +429,10 @@ export async function saveSettingsDoc(settings: AppSettings, activeUserName: str
     initialized: true,
   };
   try {
-    await updateDoc(SETTINGS_DOC, { ...payload });
+    await setDoc(SETTINGS_DOC, payload);
     return await addAuditLogEntry(activeUserName, 'Memperbarui pengaturan pondok & tahun ajaran');
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, 'config/settings', activeUserName);
+    handleFirestoreError(err, OperationType.WRITE, 'config/settings', activeUserName);
   }
 }
 
@@ -495,7 +592,19 @@ export async function saveGradeDoc(
 
 export async function saveAkhlakDoc(akhlak: Akhlak, studentName: string, activeUserName: string): Promise<AuditLog> {
   const id = sanitizeId(akhlak.id);
-  const payload: Akhlak = { ...akhlak, id, studentId: sanitizeId(akhlak.studentId) };
+  const payload: Akhlak = {
+    id,
+    studentId: sanitizeId(akhlak.studentId),
+    semester: akhlak.semester === 'Genap' ? 'Genap' : 'Ganjil',
+    guru: normAkhlak(akhlak.guru),
+    ortu: normAkhlak(akhlak.ortu),
+    jamaah: normAkhlak(akhlak.jamaah),
+    mengaji: normAkhlak(akhlak.mengaji),
+    rapi: normAkhlak(akhlak.rapi),
+    sopan: normAkhlak(akhlak.sopan),
+    tanggung: normAkhlak(akhlak.tanggung),
+    aktif: normAkhlak(akhlak.aktif),
+  };
   try {
     await setDoc(doc(db, 'akhlak', id), payload);
     return await addAuditLogEntry(activeUserName, `Memperbarui nilai akhlak ${studentName}`);

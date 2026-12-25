@@ -24,8 +24,12 @@ export function GradesView({ db, onSaveGrade }: GradesViewProps) {
 
   const sem = db.settings.semester;
   const locked = db.settings.raportLocked;
-  const activeClassId = selectedClass || db.classes[0]?.id || '';
-  const activeSubjectId = selectedSubject || db.subjects[0]?.id || '';
+  const activeClassId = db.classes.some((c) => c.id === selectedClass)
+    ? selectedClass
+    : db.classes[0]?.id || '';
+  const activeSubjectId = db.subjects.some((m) => m.id === selectedSubject)
+    ? selectedSubject
+    : db.subjects[0]?.id || '';
 
   const activeSubject: Subject | undefined = useMemo(
     () => db.subjects.find((m) => m.id === activeSubjectId),
@@ -79,6 +83,8 @@ export function GradesView({ db, onSaveGrade }: GradesViewProps) {
       };
       await onSaveGrade(grade, editingStudent.name, activeSubject.name, finalScore);
       setEditingStudent(null);
+    } catch {
+      // error toast handled by App
     } finally {
       setSaving(false);
     }
@@ -182,7 +188,7 @@ export function GradesView({ db, onSaveGrade }: GradesViewProps) {
                     <td className="px-3 py-3 text-right">
                       <button
                         type="button"
-                        disabled={locked}
+                        disabled={locked || !activeSubject}
                         onClick={() => openGradeEditor(s)}
                         className="inline-flex items-center gap-1 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46] disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-500"
                       >

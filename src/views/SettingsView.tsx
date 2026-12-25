@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Cloud,
   Download,
@@ -59,6 +59,15 @@ export function SettingsView({
   const [accLinkedId, setAccLinkedId] = useState('');
   const [savingAcc, setSavingAcc] = useState(false);
 
+  useEffect(() => {
+    setSchoolName(db.settings.schoolName);
+    setHeadmaster(db.settings.headmaster);
+    setAddress(db.settings.address);
+    setCity(db.settings.city);
+    setAcademicYear(db.settings.academicYear);
+    setSemester(db.settings.semester);
+  }, [db.settings]);
+
   async function handleSaveSettings(e: React.FormEvent) {
     e.preventDefault();
     setSavingSettings(true);
@@ -97,11 +106,26 @@ export function SettingsView({
     const reader = new FileReader();
     reader.onload = async (ev) => {
       try {
-        const parsed = JSON.parse(String(ev.target?.result || '{}')) as DatabaseSnapshot;
-        if (!parsed.settings || !Array.isArray(parsed.students) || !Array.isArray(parsed.accounts)) {
+        const parsed = JSON.parse(String(ev.target?.result || '{}')) as Partial<DatabaseSnapshot>;
+        if (!parsed.settings || typeof parsed.settings !== 'object' || !Array.isArray(parsed.students) || !Array.isArray(parsed.accounts)) {
           throw new Error('Struktur JSON tidak valid');
         }
-        await onRestore(parsed);
+        const normalized: DatabaseSnapshot = {
+          settings: parsed.settings,
+          accounts: parsed.accounts,
+          teachers: Array.isArray(parsed.teachers) ? parsed.teachers : [],
+          classes: Array.isArray(parsed.classes) ? parsed.classes : [],
+          subjects: Array.isArray(parsed.subjects) ? parsed.subjects : [],
+          students: parsed.students,
+          grades: Array.isArray(parsed.grades) ? parsed.grades : [],
+          akhlak: Array.isArray(parsed.akhlak) ? parsed.akhlak : [],
+          attendance: Array.isArray(parsed.attendance) ? parsed.attendance : [],
+          records: Array.isArray(parsed.records) ? parsed.records : [],
+          waliNotes: Array.isArray(parsed.waliNotes) ? parsed.waliNotes : [],
+          announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
+          auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : [],
+        };
+        await onRestore(normalized);
       } catch {
         onToast('File backup JSON tidak valid.', 'error');
       }
@@ -112,8 +136,13 @@ export function SettingsView({
 
   async function handleSaveAccount(e: React.FormEvent) {
     e.preventDefault();
-    if (!accUser.trim() || !accPass || !accName.trim()) return;
-    const exists = db.accounts.some((a) => a.username.toLowerCase() === accUser.trim().toLowerCase());
+    const cleanUser = accUser.trim().toLowerCase();
+    if (!cleanUser || !accPass || !accName.trim()) return;
+    if (cleanUser === 'admin' || accRole === 'admin') {
+      onToast('Akun Administrator hanya dapat masuk melalui Google resmi.', 'error');
+      return;
+    }
+    const exists = db.accounts.some((a) => a.username.toLowerCase() === cleanUser);
     if (exists) {
       onToast('Username sudah digunakan.', 'error');
       return;
@@ -124,7 +153,7 @@ export function SettingsView({
       await onSaveAccount(
         {
           id: makeId('u'),
-          username: accUser.trim().toLowerCase(),
+          username: cleanUser,
           passwordHash,
           name: accName.trim(),
           role: accRole,
@@ -137,6 +166,8 @@ export function SettingsView({
       setAccName('');
       setAccLinkedId('');
       setAccOpen(false);
+    } catch {
+      // error toast handled by App
     } finally {
       setSavingAcc(false);
     }
@@ -209,7 +240,7 @@ export function SettingsView({
           </h3>
         </div>
         <p className="mb-4 text-xs leading-relaxed text-slate-500">
-          Seluruh data tersimpan di Cloud Firestore (<span className="font-mono text-slate-700">{firebaseMeta.projectId}</span>) tanpa menautkan akun Google.
+          Seluruh data tersimpan di Cloud Firestore (<span className="font-mono text-slate-700">{firebaseMeta.projectId}</span>). Akses Administrator diamankan melalui akun Google resmi.
         </p>
 
         <div className="space-y-2.5">
@@ -290,7 +321,9 @@ export function SettingsView({
                   <td className="px-3 py-2.5 text-slate-600">{getRoleLabel(a.role)}</td>
                   {isAdmin && (
                     <td className="px-3 py-2.5 text-right">
-                      {a.id !== currentUser.id && (
+                      {a.role === 'admin' ? (
+                        <span className="text-[11px] font-medium text-emerald-700">Google Admin</span>
+                      ) : a.id !== currentUser.id ? (
                         <button
                           type="button"
                           onClick={() => onDeleteAccount(a)}
@@ -299,7 +332,7 @@ export function SettingsView({
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
-                      )}
+                      ) : null}
                     </td>
                   )}
                 </tr>
@@ -352,12 +385,14 @@ export function SettingsView({
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Peran</label>
             <select value={accRole} onChange={(e) => { setAccRole(e.target.value as UserRole); setAccLinkedId(''); }} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]">
-              <option value="admin">Administrator</option>
               <option value="kepala">Kepala Pondok</option>
               <option value="ustaz">Ustaz / Ustazah</option>
               <option value="wali">Wali Kelas</option>
               <option value="santri">Santri / Wali</option>
             </select>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Akses Administrator hanya tersedia melalui login Google resmi.
+            </p>
           </div>
           {accRole === 'santri' && (
             <div>
