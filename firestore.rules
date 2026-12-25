@@ -1,0 +1,316 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shared validation primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isNumRange(val, minVal, maxVal) {
+      return (val is int || val is float) && val >= minVal && val <= maxVal;
+    }
+
+    function isSemester(val) {
+      return val in ['Ganjil', 'Genap'];
+    }
+
+    function isAkhlakGrade(val) {
+      return val in ['A', 'B', 'C'];
+    }
+
+    // Entity validation blueprints
+    function isValidSettings(data) {
+      return data.keys().hasAll(['schoolName', 'shortName', 'address', 'academicYear', 'semester', 'headmaster', 'raportLocked', 'city', 'initialized'])
+        && data.keys().hasOnly(['schoolName', 'shortName', 'address', 'academicYear', 'semester', 'headmaster', 'raportLocked', 'city', 'initialized'])
+        && isStr(data.schoolName, 1, 150)
+        && isStr(data.shortName, 1, 80)
+        && isStr(data.address, 1, 300)
+        && isStr(data.academicYear, 4, 20)
+        && isSemester(data.semester)
+        && isStr(data.headmaster, 1, 120)
+        && data.raportLocked is bool
+        && isStr(data.city, 1, 80)
+        && data.initialized is bool;
+    }
+
+    function isValidAccount(data) {
+      return data.keys().hasAll(['id', 'username', 'passwordHash', 'name', 'role', 'linkedId'])
+        && data.keys().hasOnly(['id', 'username', 'passwordHash', 'name', 'role', 'linkedId'])
+        && isValidId(data.id)
+        && isStr(data.username, 2, 50)
+        && isStr(data.passwordHash, 16, 128)
+        && isStr(data.name, 1, 120)
+        && data.role in ['admin', 'kepala', 'ustaz', 'wali', 'santri']
+        && data.linkedId is string && data.linkedId.size() <= 128;
+    }
+
+    function isValidTeacher(data) {
+      return data.keys().hasAll(['id', 'nip', 'name', 'specialty'])
+        && data.keys().hasOnly(['id', 'nip', 'name', 'specialty'])
+        && isValidId(data.id)
+        && isStr(data.nip, 1, 40)
+        && isStr(data.name, 1, 120)
+        && isStr(data.specialty, 1, 150);
+    }
+
+    function isValidClass(data) {
+      return data.keys().hasAll(['id', 'name', 'level', 'waliId'])
+        && data.keys().hasOnly(['id', 'name', 'level', 'waliId'])
+        && isValidId(data.id)
+        && isStr(data.name, 1, 80)
+        && isStr(data.level, 1, 60)
+        && data.waliId is string && data.waliId.size() <= 128;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'kkm'])
+        && data.keys().hasOnly(['id', 'code', 'name', 'kkm'])
+        && isValidId(data.id)
+        && isStr(data.code, 1, 16)
+        && isStr(data.name, 1, 100)
+        && isNumRange(data.kkm, 0, 100);
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'nis', 'name', 'birthPlace', 'birthDate', 'gender', 'address', 'parentName', 'classId', 'status', 'photo'])
+        && data.keys().hasOnly(['id', 'nis', 'name', 'birthPlace', 'birthDate', 'gender', 'address', 'parentName', 'classId', 'status', 'photo'])
+        && isValidId(data.id)
+        && isStr(data.nis, 1, 32)
+        && isStr(data.name, 1, 120)
+        && isStr(data.birthPlace, 1, 80)
+        && isStr(data.birthDate, 1, 20)
+        && data.gender in ['L', 'P']
+        && isStr(data.address, 1, 300)
+        && isStr(data.parentName, 1, 120)
+        && data.classId is string && data.classId.size() <= 128
+        && data.status in ['Aktif', 'Lulus', 'Pindah']
+        && data.photo is string && data.photo.size() <= 120000;
+    }
+
+    function isValidGrade(data) {
+      return data.keys().hasAll(['id', 'studentId', 'subjectId', 'semester', 'tugas', 'harian', 'uts', 'uas', 'praktik', 'desc'])
+        && data.keys().hasOnly(['id', 'studentId', 'subjectId', 'semester', 'tugas', 'harian', 'uts', 'uas', 'praktik', 'desc'])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isValidId(data.subjectId)
+        && isSemester(data.semester)
+        && isNumRange(data.tugas, 0, 100)
+        && isNumRange(data.harian, 0, 100)
+        && isNumRange(data.uts, 0, 100)
+        && isNumRange(data.uas, 0, 100)
+        && isNumRange(data.praktik, 0, 100)
+        && data.desc is string && data.desc.size() <= 500;
+    }
+
+    function isValidAkhlak(data) {
+      return data.keys().hasAll(['id', 'studentId', 'semester', 'guru', 'ortu', 'jamaah', 'mengaji', 'rapi', 'sopan', 'tanggung', 'aktif'])
+        && data.keys().hasOnly(['id', 'studentId', 'semester', 'guru', 'ortu', 'jamaah', 'mengaji', 'rapi', 'sopan', 'tanggung', 'aktif'])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isSemester(data.semester)
+        && isAkhlakGrade(data.guru)
+        && isAkhlakGrade(data.ortu)
+        && isAkhlakGrade(data.jamaah)
+        && isAkhlakGrade(data.mengaji)
+        && isAkhlakGrade(data.rapi)
+        && isAkhlakGrade(data.sopan)
+        && isAkhlakGrade(data.tanggung)
+        && isAkhlakGrade(data.aktif);
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['id', 'studentId', 'semester', 'sakit', 'izin', 'alpa'])
+        && data.keys().hasOnly(['id', 'studentId', 'semester', 'sakit', 'izin', 'alpa'])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isSemester(data.semester)
+        && isNumRange(data.sakit, 0, 366)
+        && isNumRange(data.izin, 0, 366)
+        && isNumRange(data.alpa, 0, 366);
+    }
+
+    function isValidRecord(data) {
+      return data.keys().hasAll(['id', 'studentId', 'type', 'desc', 'points', 'date'])
+        && data.keys().hasOnly(['id', 'studentId', 'type', 'desc', 'points', 'date'])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && data.type in ['Prestasi', 'Pelanggaran']
+        && isStr(data.desc, 1, 400)
+        && isNumRange(data.points, -500, 500)
+        && isStr(data.date, 1, 20);
+    }
+
+    function isValidWaliNote(data) {
+      return data.keys().hasAll(['id', 'studentId', 'semester', 'note', 'decision'])
+        && data.keys().hasOnly(['id', 'studentId', 'semester', 'note', 'decision'])
+        && isValidId(data.id)
+        && isValidId(data.studentId)
+        && isSemester(data.semester)
+        && data.note is string && data.note.size() <= 1000
+        && data.decision is string && data.decision.size() <= 200;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'date'])
+        && data.keys().hasOnly(['id', 'title', 'body', 'date'])
+        && isValidId(data.id)
+        && isStr(data.title, 1, 160)
+        && isStr(data.body, 1, 1500)
+        && isStr(data.date, 1, 20);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'time', 'user', 'action', 'createdAtMs'])
+        && data.keys().hasOnly(['id', 'time', 'user', 'action', 'createdAtMs'])
+        && isValidId(data.id)
+        && isStr(data.time, 1, 32)
+        && isStr(data.user, 1, 120)
+        && isStr(data.action, 1, 300)
+        && isNumRange(data.createdAtMs, 0, 9999999999999);
+    }
+
+    // Startup connectivity check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // NOTE: This app intentionally operates without Google Sign-In per user request.
+    // Strict schema, key, type, range, and ID-format validation is enforced on every write.
+    // Before public production deployment, enable Firebase Auth (Email/Password) and
+    // restrict these rules by request.auth and role membership.
+
+    match /config/{configId} {
+      allow get: if isValidId(configId);
+      allow list: if false;
+      allow create: if isValidId(configId) && configId == 'settings' && isValidSettings(incoming());
+      allow update: if isValidId(configId) && configId == 'settings' && isValidSettings(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schoolName', 'shortName', 'address', 'academicYear', 'semester', 'headmaster', 'raportLocked', 'city', 'initialized']);
+      allow delete: if false;
+    }
+
+    match /accounts/{accountId} {
+      allow get: if isValidId(accountId);
+      allow list: if true;
+      allow create: if isValidId(accountId) && isValidAccount(incoming()) && incoming().id == accountId;
+      allow update: if isValidId(accountId) && isValidAccount(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'passwordHash', 'name', 'role', 'linkedId']);
+      allow delete: if isValidId(accountId);
+    }
+
+    match /teachers/{teacherId} {
+      allow get: if isValidId(teacherId);
+      allow list: if true;
+      allow create: if isValidId(teacherId) && isValidTeacher(incoming()) && incoming().id == teacherId;
+      allow update: if isValidId(teacherId) && isValidTeacher(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nip', 'name', 'specialty']);
+      allow delete: if isValidId(teacherId);
+    }
+
+    match /classes/{classId} {
+      allow get: if isValidId(classId);
+      allow list: if true;
+      allow create: if isValidId(classId) && isValidClass(incoming()) && incoming().id == classId;
+      allow update: if isValidId(classId) && isValidClass(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'level', 'waliId']);
+      allow delete: if isValidId(classId);
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId);
+      allow list: if true;
+      allow create: if isValidId(subjectId) && isValidSubject(incoming()) && incoming().id == subjectId;
+      allow update: if isValidId(subjectId) && isValidSubject(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'kkm']);
+      allow delete: if isValidId(subjectId);
+    }
+
+    match /students/{studentId} {
+      allow get: if isValidId(studentId);
+      allow list: if true;
+      allow create: if isValidId(studentId) && isValidStudent(incoming()) && incoming().id == studentId;
+      allow update: if isValidId(studentId) && isValidStudent(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'name', 'birthPlace', 'birthDate', 'gender', 'address', 'parentName', 'classId', 'status', 'photo']);
+      allow delete: if isValidId(studentId);
+    }
+
+    match /grades/{gradeId} {
+      allow get: if isValidId(gradeId);
+      allow list: if true;
+      allow create: if isValidId(gradeId) && isValidGrade(incoming()) && incoming().id == gradeId;
+      allow update: if isValidId(gradeId) && isValidGrade(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['tugas', 'harian', 'uts', 'uas', 'praktik', 'desc']);
+      allow delete: if isValidId(gradeId);
+    }
+
+    match /akhlak/{akhlakId} {
+      allow get: if isValidId(akhlakId);
+      allow list: if true;
+      allow create: if isValidId(akhlakId) && isValidAkhlak(incoming()) && incoming().id == akhlakId;
+      allow update: if isValidId(akhlakId) && isValidAkhlak(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['guru', 'ortu', 'jamaah', 'mengaji', 'rapi', 'sopan', 'tanggung', 'aktif']);
+      allow delete: if isValidId(akhlakId);
+    }
+
+    match /attendance/{attendanceId} {
+      allow get: if isValidId(attendanceId);
+      allow list: if true;
+      allow create: if isValidId(attendanceId) && isValidAttendance(incoming()) && incoming().id == attendanceId;
+      allow update: if isValidId(attendanceId) && isValidAttendance(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['sakit', 'izin', 'alpa']);
+      allow delete: if isValidId(attendanceId);
+    }
+
+    match /records/{recordId} {
+      allow get: if isValidId(recordId);
+      allow list: if true;
+      allow create: if isValidId(recordId) && isValidRecord(incoming()) && incoming().id == recordId;
+      allow update: if isValidId(recordId) && isValidRecord(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['studentId', 'type', 'desc', 'points', 'date']);
+      allow delete: if isValidId(recordId);
+    }
+
+    match /waliNotes/{noteId} {
+      allow get: if isValidId(noteId);
+      allow list: if true;
+      allow create: if isValidId(noteId) && isValidWaliNote(incoming()) && incoming().id == noteId;
+      allow update: if isValidId(noteId) && isValidWaliNote(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['note', 'decision']);
+      allow delete: if isValidId(noteId);
+    }
+
+    match /announcements/{announcementId} {
+      allow get: if isValidId(announcementId);
+      allow list: if true;
+      allow create: if isValidId(announcementId) && isValidAnnouncement(incoming()) && incoming().id == announcementId;
+      allow update: if isValidId(announcementId) && isValidAnnouncement(incoming()) && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'date']);
+      allow delete: if isValidId(announcementId);
+    }
+
+    match /auditLog/{logId} {
+      allow get: if isValidId(logId);
+      allow list: if true;
+      allow create: if isValidId(logId) && isValidAuditLog(incoming()) && incoming().id == logId;
+      allow update: if false;
+      allow delete: if isValidId(logId);
+    }
+  }
+}

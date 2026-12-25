@@ -1,0 +1,626 @@
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  writeBatch,
+  query,
+  limit,
+  orderBy,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  Account,
+  Akhlak,
+  Announcement,
+  AppSettings,
+  Attendance,
+  AuditLog,
+  ClassRoom,
+  DatabaseSnapshot,
+  DisciplineRecord,
+  Grade,
+  Student,
+  Subject,
+  Teacher,
+  WaliNote,
+} from './types';
+import { buildSeedSnapshot } from './seedData';
+import { formatTimestampNow, makeId, sanitizeId } from './helpers';
+
+const SETTINGS_DOC = doc(db, 'config', 'settings');
+
+function clampNum(val: number, min: number, max: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return min;
+  return Math.min(max, Math.max(min, n));
+}
+
+function clampStr(val: string | undefined | null, maxLen: number): string {
+  return String(val ?? '').slice(0, maxLen);
+}
+
+export async function fetchAllData(activeUserId?: string | null): Promise<DatabaseSnapshot | null> {
+  try {
+    const settingsSnap = await getDoc(SETTINGS_DOC);
+    if (!settingsSnap.exists()) {
+      return null;
+    }
+    const settings = settingsSnap.data() as AppSettings;
+
+    const [
+      accountsSnap,
+      teachersSnap,
+      classesSnap,
+      subjectsSnap,
+      studentsSnap,
+      gradesSnap,
+      akhlakSnap,
+      attendanceSnap,
+      recordsSnap,
+      waliNotesSnap,
+      announcementsSnap,
+      auditLogSnap,
+    ] = await Promise.all([
+      getDocs(query(collection(db, 'accounts'), limit(200))),
+      getDocs(query(collection(db, 'teachers'), limit(200))),
+      getDocs(query(collection(db, 'classes'), limit(100))),
+      getDocs(query(collection(db, 'subjects'), limit(100))),
+      getDocs(query(collection(db, 'students'), limit(500))),
+      getDocs(query(collection(db, 'grades'), limit(2000))),
+      getDocs(query(collection(db, 'akhlak'), limit(1000))),
+      getDocs(query(collection(db, 'attendance'), limit(1000))),
+      getDocs(query(collection(db, 'records'), limit(500))),
+      getDocs(query(collection(db, 'waliNotes'), limit(1000))),
+      getDocs(query(collection(db, 'announcements'), limit(100))),
+      getDocs(query(collection(db, 'auditLog'), orderBy('createdAtMs', 'desc'), limit(100))),
+    ]);
+
+    return {
+      settings,
+      accounts: accountsSnap.docs.map((d) => d.data() as Account),
+      teachers: teachersSnap.docs.map((d) => d.data() as Teacher),
+      classes: classesSnap.docs.map((d) => d.data() as ClassRoom),
+      subjects: subjectsSnap.docs.map((d) => d.data() as Subject),
+      students: studentsSnap.docs.map((d) => d.data() as Student),
+      grades: gradesSnap.docs.map((d) => d.data() as Grade),
+      akhlak: akhlakSnap.docs.map((d) => d.data() as Akhlak),
+      attendance: attendanceSnap.docs.map((d) => d.data() as Attendance),
+      records: recordsSnap.docs
+        .map((d) => d.data() as DisciplineRecord)
+        .sort((a, b) => b.date.localeCompare(a.date)),
+      waliNotes: waliNotesSnap.docs.map((d) => d.data() as WaliNote),
+      announcements: announcementsSnap.docs
+        .map((d) => d.data() as Announcement)
+        .sort((a, b) => b.date.localeCompare(a.date)),
+      auditLog: auditLogSnap.docs.map((d) => d.data() as AuditLog),
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'database', activeUserId);
+  }
+}
+
+export async function seedDatabaseToFirestore(
+  snapshotInput?: DatabaseSnapshot,
+  wipeExisting = false
+): Promise<DatabaseSnapshot> {
+  const snapshot = snapshotInput || (await buildSeedSnapshot());
+
+  try {
+    if (wipeExisting) {
+      const colNames = [
+        'accounts',
+        'teachers',
+        'classes',
+        'subjects',
+        'students',
+        'grades',
+        'akhlak',
+        'attendance',
+        'records',
+        'waliNotes',
+        'announcements',
+        'auditLog',
+      ];
+      for (const name of colNames) {
+        const snap = await getDocs(query(collection(db, name), limit(500)));
+        if (!snap.empty) {
+          const delBatch = writeBatch(db);
+          snap.docs.forEach((d) => delBatch.delete(d.ref));
+          await delBatch.commit();
+        }
+      }
+    }
+
+    const batch = writeBatch(db);
+    batch.set(SETTINGS_DOC, {
+      schoolName: clampStr(snapshot.settings.schoolName, 150),
+      shortName: clampStr(snapshot.settings.shortName, 80),
+      address: clampStr(snapshot.settings.address, 300),
+      academicYear: clampStr(snapshot.settings.academicYear, 20),
+      semester: snapshot.settings.semester === 'Genap' ? 'Genap' : 'Ganjil',
+      headmaster: clampStr(snapshot.settings.headmaster, 120),
+      raportLocked: Boolean(snapshot.settings.raportLocked),
+      city: clampStr(snapshot.settings.city, 80),
+      initialized: true,
+    });
+
+    snapshot.accounts.forEach((a) => {
+      const id = sanitizeId(a.id);
+      batch.set(doc(db, 'accounts', id), {
+        id,
+        username: clampStr(a.username, 50),
+        passwordHash: clampStr(a.passwordHash, 128),
+        name: clampStr(a.name, 120),
+        role: a.role,
+        linkedId: clampStr(a.linkedId, 128),
+      });
+    });
+
+    snapshot.teachers.forEach((t) => {
+      const id = sanitizeId(t.id);
+      batch.set(doc(db, 'teachers', id), {
+        id,
+        nip: clampStr(t.nip, 40),
+        name: clampStr(t.name, 120),
+        specialty: clampStr(t.specialty, 150),
+      });
+    });
+
+    snapshot.classes.forEach((c) => {
+      const id = sanitizeId(c.id);
+      batch.set(doc(db, 'classes', id), {
+        id,
+        name: clampStr(c.name, 80),
+        level: clampStr(c.level, 60),
+        waliId: clampStr(c.waliId, 128),
+      });
+    });
+
+    snapshot.subjects.forEach((m) => {
+      const id = sanitizeId(m.id);
+      batch.set(doc(db, 'subjects', id), {
+        id,
+        code: clampStr(m.code, 16),
+        name: clampStr(m.name, 100),
+        kkm: clampNum(m.kkm, 0, 100),
+      });
+    });
+
+    snapshot.students.forEach((s) => {
+      const id = sanitizeId(s.id);
+      batch.set(doc(db, 'students', id), {
+        id,
+        nis: clampStr(s.nis, 32),
+        name: clampStr(s.name, 120),
+        birthPlace: clampStr(s.birthPlace, 80),
+        birthDate: clampStr(s.birthDate, 20),
+        gender: s.gender === 'P' ? 'P' : 'L',
+        address: clampStr(s.address, 300),
+        parentName: clampStr(s.parentName, 120),
+        classId: clampStr(s.classId, 128),
+        status: s.status === 'Lulus' || s.status === 'Pindah' ? s.status : 'Aktif',
+        photo: clampStr(s.photo, 120000),
+      });
+    });
+
+    snapshot.grades.forEach((g) => {
+      const id = sanitizeId(g.id);
+      batch.set(doc(db, 'grades', id), {
+        id,
+        studentId: sanitizeId(g.studentId),
+        subjectId: sanitizeId(g.subjectId),
+        semester: g.semester === 'Genap' ? 'Genap' : 'Ganjil',
+        tugas: clampNum(g.tugas, 0, 100),
+        harian: clampNum(g.harian, 0, 100),
+        uts: clampNum(g.uts, 0, 100),
+        uas: clampNum(g.uas, 0, 100),
+        praktik: clampNum(g.praktik, 0, 100),
+        desc: clampStr(g.desc, 500),
+      });
+    });
+
+    snapshot.akhlak.forEach((a) => {
+      const id = sanitizeId(a.id);
+      batch.set(doc(db, 'akhlak', id), {
+        id,
+        studentId: sanitizeId(a.studentId),
+        semester: a.semester === 'Genap' ? 'Genap' : 'Ganjil',
+        guru: a.guru,
+        ortu: a.ortu,
+        jamaah: a.jamaah,
+        mengaji: a.mengaji,
+        rapi: a.rapi,
+        sopan: a.sopan,
+        tanggung: a.tanggung,
+        aktif: a.aktif,
+      });
+    });
+
+    snapshot.attendance.forEach((att) => {
+      const id = sanitizeId(att.id);
+      batch.set(doc(db, 'attendance', id), {
+        id,
+        studentId: sanitizeId(att.studentId),
+        semester: att.semester === 'Genap' ? 'Genap' : 'Ganjil',
+        sakit: Math.round(clampNum(att.sakit, 0, 366)),
+        izin: Math.round(clampNum(att.izin, 0, 366)),
+        alpa: Math.round(clampNum(att.alpa, 0, 366)),
+      });
+    });
+
+    snapshot.records.forEach((r) => {
+      const id = sanitizeId(r.id);
+      batch.set(doc(db, 'records', id), {
+        id,
+        studentId: sanitizeId(r.studentId),
+        type: r.type === 'Pelanggaran' ? 'Pelanggaran' : 'Prestasi',
+        desc: clampStr(r.desc, 400),
+        points: clampNum(r.points, -500, 500),
+        date: clampStr(r.date, 20),
+      });
+    });
+
+    snapshot.waliNotes.forEach((wn) => {
+      const id = sanitizeId(wn.id);
+      batch.set(doc(db, 'waliNotes', id), {
+        id,
+        studentId: sanitizeId(wn.studentId),
+        semester: wn.semester === 'Genap' ? 'Genap' : 'Ganjil',
+        note: clampStr(wn.note, 1000),
+        decision: clampStr(wn.decision, 200),
+      });
+    });
+
+    snapshot.announcements.forEach((ann) => {
+      const id = sanitizeId(ann.id);
+      batch.set(doc(db, 'announcements', id), {
+        id,
+        title: clampStr(ann.title, 160),
+        body: clampStr(ann.body, 1500),
+        date: clampStr(ann.date, 20),
+      });
+    });
+
+    snapshot.auditLog.forEach((log) => {
+      const id = sanitizeId(log.id);
+      batch.set(doc(db, 'auditLog', id), {
+        id,
+        time: clampStr(log.time, 32),
+        user: clampStr(log.user, 120),
+        action: clampStr(log.action, 300),
+        createdAtMs: Number(log.createdAtMs) || Date.now(),
+      });
+    });
+
+    await batch.commit();
+    return snapshot;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'seed', 'bootstrap');
+  }
+}
+
+export async function addAuditLogEntry(userName: string, action: string): Promise<AuditLog> {
+  const entry: AuditLog = {
+    id: makeId('l'),
+    time: formatTimestampNow(),
+    user: clampStr(userName, 120),
+    action: clampStr(action, 300),
+    createdAtMs: Date.now(),
+  };
+  try {
+    await setDoc(doc(db, 'auditLog', entry.id), entry);
+    return entry;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `auditLog/${entry.id}`, userName);
+  }
+}
+
+export async function saveSettingsDoc(settings: AppSettings, activeUserName: string): Promise<AuditLog> {
+  const payload: AppSettings = {
+    schoolName: clampStr(settings.schoolName, 150),
+    shortName: clampStr(settings.shortName, 80),
+    address: clampStr(settings.address, 300),
+    academicYear: clampStr(settings.academicYear, 20),
+    semester: settings.semester === 'Genap' ? 'Genap' : 'Ganjil',
+    headmaster: clampStr(settings.headmaster, 120),
+    raportLocked: Boolean(settings.raportLocked),
+    city: clampStr(settings.city, 80),
+    initialized: true,
+  };
+  try {
+    await updateDoc(SETTINGS_DOC, { ...payload });
+    return await addAuditLogEntry(activeUserName, 'Memperbarui pengaturan pondok & tahun ajaran');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'config/settings', activeUserName);
+  }
+}
+
+export async function toggleRaportLockDoc(nextLocked: boolean, activeUserName: string): Promise<AuditLog> {
+  try {
+    await updateDoc(SETTINGS_DOC, { raportLocked: Boolean(nextLocked) });
+    return await addAuditLogEntry(
+      activeUserName,
+      nextLocked ? 'Mengunci & mengesahkan rapor' : 'Membuka kunci rapor'
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'config/settings', activeUserName);
+  }
+}
+
+export async function saveStudentDoc(
+  student: Student,
+  isNew: boolean,
+  activeUserName: string
+): Promise<AuditLog> {
+  const id = sanitizeId(student.id);
+  const payload: Student = {
+    id,
+    nis: clampStr(student.nis, 32),
+    name: clampStr(student.name, 120),
+    birthPlace: clampStr(student.birthPlace, 80),
+    birthDate: clampStr(student.birthDate, 20),
+    gender: student.gender === 'P' ? 'P' : 'L',
+    address: clampStr(student.address, 300),
+    parentName: clampStr(student.parentName, 120),
+    classId: clampStr(student.classId, 128),
+    status: student.status === 'Lulus' || student.status === 'Pindah' ? student.status : 'Aktif',
+    photo: clampStr(student.photo, 120000),
+  };
+  try {
+    await setDoc(doc(db, 'students', id), payload);
+    return await addAuditLogEntry(
+      activeUserName,
+      isNew ? `Menambah santri baru: ${payload.name}` : `Mengubah data santri: ${payload.name}`
+    );
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, `students/${id}`, activeUserName);
+  }
+}
+
+export async function deleteStudentDoc(student: Student, activeUserName: string): Promise<AuditLog> {
+  try {
+    await deleteDoc(doc(db, 'students', student.id));
+    return await addAuditLogEntry(activeUserName, `Menghapus santri: ${student.name}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `students/${student.id}`, activeUserName);
+  }
+}
+
+export async function saveClassDoc(cls: ClassRoom, isNew: boolean, activeUserName: string): Promise<AuditLog> {
+  const id = sanitizeId(cls.id);
+  const payload: ClassRoom = {
+    id,
+    name: clampStr(cls.name, 80),
+    level: clampStr(cls.level, 60),
+    waliId: clampStr(cls.waliId, 128),
+  };
+  try {
+    await setDoc(doc(db, 'classes', id), payload);
+    return await addAuditLogEntry(activeUserName, isNew ? `Menambah kelas: ${payload.name}` : `Mengubah kelas: ${payload.name}`);
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, `classes/${id}`, activeUserName);
+  }
+}
+
+export async function deleteClassDoc(cls: ClassRoom, activeUserName: string): Promise<AuditLog> {
+  try {
+    await deleteDoc(doc(db, 'classes', cls.id));
+    return await addAuditLogEntry(activeUserName, `Menghapus kelas: ${cls.name}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `classes/${cls.id}`, activeUserName);
+  }
+}
+
+export async function saveTeacherDoc(teacher: Teacher, isNew: boolean, activeUserName: string): Promise<AuditLog> {
+  const id = sanitizeId(teacher.id);
+  const payload: Teacher = {
+    id,
+    nip: clampStr(teacher.nip, 40),
+    name: clampStr(teacher.name, 120),
+    specialty: clampStr(teacher.specialty, 150),
+  };
+  try {
+    await setDoc(doc(db, 'teachers', id), payload);
+    return await addAuditLogEntry(activeUserName, isNew ? `Menambah pengajar: ${payload.name}` : `Mengubah pengajar: ${payload.name}`);
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, `teachers/${id}`, activeUserName);
+  }
+}
+
+export async function deleteTeacherDoc(teacher: Teacher, activeUserName: string): Promise<AuditLog> {
+  try {
+    await deleteDoc(doc(db, 'teachers', teacher.id));
+    return await addAuditLogEntry(activeUserName, `Menghapus pengajar: ${teacher.name}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `teachers/${teacher.id}`, activeUserName);
+  }
+}
+
+export async function saveSubjectDoc(subject: Subject, isNew: boolean, activeUserName: string): Promise<AuditLog> {
+  const id = sanitizeId(subject.id);
+  const payload: Subject = {
+    id,
+    code: clampStr(subject.code.toUpperCase(), 16),
+    name: clampStr(subject.name, 100),
+    kkm: clampNum(subject.kkm, 0, 100),
+  };
+  try {
+    await setDoc(doc(db, 'subjects', id), payload);
+    return await addAuditLogEntry(activeUserName, isNew ? `Menambah mata pelajaran: ${payload.name}` : `Mengubah mata pelajaran: ${payload.name}`);
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, `subjects/${id}`, activeUserName);
+  }
+}
+
+export async function deleteSubjectDoc(subject: Subject, activeUserName: string): Promise<AuditLog> {
+  try {
+    await deleteDoc(doc(db, 'subjects', subject.id));
+    return await addAuditLogEntry(activeUserName, `Menghapus mata pelajaran: ${subject.name}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `subjects/${subject.id}`, activeUserName);
+  }
+}
+
+export async function saveGradeDoc(
+  grade: Grade,
+  studentName: string,
+  subjectName: string,
+  finalScore: number,
+  activeUserName: string
+): Promise<AuditLog> {
+  const id = sanitizeId(grade.id);
+  const payload: Grade = {
+    id,
+    studentId: sanitizeId(grade.studentId),
+    subjectId: sanitizeId(grade.subjectId),
+    semester: grade.semester === 'Genap' ? 'Genap' : 'Ganjil',
+    tugas: clampNum(grade.tugas, 0, 100),
+    harian: clampNum(grade.harian, 0, 100),
+    uts: clampNum(grade.uts, 0, 100),
+    uas: clampNum(grade.uas, 0, 100),
+    praktik: clampNum(grade.praktik, 0, 100),
+    desc: clampStr(grade.desc, 500),
+  };
+  try {
+    await setDoc(doc(db, 'grades', id), payload);
+    return await addAuditLogEntry(activeUserName, `Input nilai ${subjectName} untuk ${studentName} (Akhir: ${finalScore})`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `grades/${id}`, activeUserName);
+  }
+}
+
+export async function saveAkhlakDoc(akhlak: Akhlak, studentName: string, activeUserName: string): Promise<AuditLog> {
+  const id = sanitizeId(akhlak.id);
+  const payload: Akhlak = { ...akhlak, id, studentId: sanitizeId(akhlak.studentId) };
+  try {
+    await setDoc(doc(db, 'akhlak', id), payload);
+    return await addAuditLogEntry(activeUserName, `Memperbarui nilai akhlak ${studentName}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `akhlak/${id}`, activeUserName);
+  }
+}
+
+export async function saveAttendanceDoc(
+  att: Attendance,
+  studentName: string,
+  activeUserName: string
+): Promise<AuditLog> {
+  const id = sanitizeId(att.id);
+  const payload: Attendance = {
+    id,
+    studentId: sanitizeId(att.studentId),
+    semester: att.semester === 'Genap' ? 'Genap' : 'Ganjil',
+    sakit: Math.round(clampNum(att.sakit, 0, 366)),
+    izin: Math.round(clampNum(att.izin, 0, 366)),
+    alpa: Math.round(clampNum(att.alpa, 0, 366)),
+  };
+  try {
+    await setDoc(doc(db, 'attendance', id), payload);
+    return await addAuditLogEntry(activeUserName, `Memperbarui kehadiran ${studentName}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `attendance/${id}`, activeUserName);
+  }
+}
+
+export async function saveRecordDoc(record: DisciplineRecord, activeUserName: string): Promise<AuditLog> {
+  const id = sanitizeId(record.id);
+  const payload: DisciplineRecord = {
+    id,
+    studentId: sanitizeId(record.studentId),
+    type: record.type === 'Pelanggaran' ? 'Pelanggaran' : 'Prestasi',
+    desc: clampStr(record.desc, 400),
+    points: clampNum(record.points, -500, 500),
+    date: clampStr(record.date, 20),
+  };
+  try {
+    await setDoc(doc(db, 'records', id), payload);
+    return await addAuditLogEntry(activeUserName, `Menambah catatan ${payload.type}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `records/${id}`, activeUserName);
+  }
+}
+
+export async function deleteRecordDoc(recordId: string, activeUserName: string): Promise<AuditLog> {
+  try {
+    await deleteDoc(doc(db, 'records', recordId));
+    return await addAuditLogEntry(activeUserName, 'Menghapus catatan poin kedisiplinan');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `records/${recordId}`, activeUserName);
+  }
+}
+
+export async function saveWaliNoteDoc(wn: WaliNote, studentName: string, activeUserName: string): Promise<AuditLog> {
+  const id = sanitizeId(wn.id);
+  const payload: WaliNote = {
+    id,
+    studentId: sanitizeId(wn.studentId),
+    semester: wn.semester === 'Genap' ? 'Genap' : 'Ganjil',
+    note: clampStr(wn.note, 1000),
+    decision: clampStr(wn.decision, 200),
+  };
+  try {
+    await setDoc(doc(db, 'waliNotes', id), payload);
+    return await addAuditLogEntry(activeUserName, `Memperbarui catatan wali kelas untuk ${studentName}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `waliNotes/${id}`, activeUserName);
+  }
+}
+
+export async function saveAnnouncementDoc(ann: Announcement, activeUserName: string): Promise<AuditLog> {
+  const id = sanitizeId(ann.id);
+  const payload: Announcement = {
+    id,
+    title: clampStr(ann.title, 160),
+    body: clampStr(ann.body, 1500),
+    date: clampStr(ann.date, 20),
+  };
+  try {
+    await setDoc(doc(db, 'announcements', id), payload);
+    return await addAuditLogEntry(activeUserName, `Menambah pengumuman: ${payload.title}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `announcements/${id}`, activeUserName);
+  }
+}
+
+export async function deleteAnnouncementDoc(id: string, activeUserName: string): Promise<AuditLog> {
+  try {
+    await deleteDoc(doc(db, 'announcements', id));
+    return await addAuditLogEntry(activeUserName, 'Menghapus pengumuman pondok');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `announcements/${id}`, activeUserName);
+  }
+}
+
+export async function saveAccountDoc(account: Account, isNew: boolean, activeUserName: string): Promise<AuditLog> {
+  const id = sanitizeId(account.id);
+  const payload: Account = {
+    id,
+    username: clampStr(account.username.trim().toLowerCase(), 50),
+    passwordHash: clampStr(account.passwordHash, 128),
+    name: clampStr(account.name, 120),
+    role: account.role,
+    linkedId: clampStr(account.linkedId, 128),
+  };
+  try {
+    await setDoc(doc(db, 'accounts', id), payload);
+    return await addAuditLogEntry(
+      activeUserName,
+      isNew ? `Menambah akun pengguna: ${payload.username}` : `Memperbarui akun pengguna: ${payload.username}`
+    );
+  } catch (err) {
+    handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, `accounts/${id}`, activeUserName);
+  }
+}
+
+export async function deleteAccountDoc(account: Account, activeUserName: string): Promise<AuditLog> {
+  try {
+    await deleteDoc(doc(db, 'accounts', account.id));
+    return await addAuditLogEntry(activeUserName, `Menghapus akun pengguna: ${account.username}`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `accounts/${account.id}`, activeUserName);
+  }
+}
