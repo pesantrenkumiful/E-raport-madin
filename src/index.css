@@ -39,6 +39,37 @@
   font-variant-numeric: tabular-nums;
 }
 
+@keyframes splash-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes splash-bar {
+  0% {
+    width: 0%;
+  }
+  70% {
+    width: 82%;
+  }
+  100% {
+    width: 100%;
+  }
+}
+
+.splash-in {
+  animation: splash-in 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.splash-bar {
+  animation: splash-bar 2.1s ease-out forwards;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

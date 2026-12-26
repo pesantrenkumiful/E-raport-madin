@@ -62,6 +62,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ToastContainer, ToastItem } from './components/Toast';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { Modal } from './components/Modal';
+import { SplashScreen } from './components/SplashScreen';
 import { LoginView } from './views/LoginView';
 import { DashboardView } from './views/DashboardView';
 import { StudentsView } from './views/StudentsView';
@@ -98,6 +99,8 @@ function ERaportApp() {
   const [bootstrapping, setBootstrapping] = useState(false);
 
   const [currentUser, setCurrentUser] = useState<Account | null>(null);
+  const [splashMinDone, setSplashMinDone] = useState(false);
+  const [splashVisible, setSplashVisible] = useState(true);
   const [currentView, setCurrentView] = useState<ViewId>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [annPopupOpen, setAnnPopupOpen] = useState(false);
@@ -181,6 +184,19 @@ function ERaportApp() {
   useEffect(() => {
     void loadDataFromFirestore(false, true);
   }, [loadDataFromFirestore]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSplashMinDone(true), 2100);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const splashExiting = splashMinDone && !loading;
+
+  useEffect(() => {
+    if (!splashExiting) return;
+    const timer = window.setTimeout(() => setSplashVisible(false), 500);
+    return () => window.clearTimeout(timer);
+  }, [splashExiting]);
 
   async function handleBootstrap(): Promise<Account[] | null> {
     setBootstrapping(true);
@@ -729,49 +745,30 @@ function ERaportApp() {
     });
   }
 
-  if (loading && !db) {
-    return (
-      <div className="pesantren-pattern flex min-h-screen items-center justify-center p-6 text-white">
-        <div className="text-center">
-          <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300" />
-          <p className="font-display text-sm font-semibold text-amber-200">Menghubungkan ke Firebase...</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!currentUser || !db) {
-    return (
-      <>
-        <ToastContainer toasts={toasts} />
-        <LoginView
-          accounts={db?.accounts || []}
-          needsBootstrap={needsBootstrap}
-          bootstrapping={bootstrapping}
-          offline={offline}
-          onBootstrap={handleBootstrap}
-          onLoginSuccess={handleLoginSuccess}
-        />
-      </>
-    );
-  }
-
-  const allowedNav = NAV_ITEMS.filter((item) => item.roles.includes(currentUser.role));
-  const safeView = allowedNav.some((item) => item.id === currentView) ? currentView : allowedNav[0].id;
-  const activeNav = allowedNav.find((item) => item.id === safeView) || allowedNav[0];
-
-  return (
-    <div className="flex min-h-screen bg-[#f4f6f5]">
-      <ToastContainer toasts={toasts} />
-
-      <ConfirmDialog
-        open={confirmState.open}
-        title={confirmState.title}
-        message={confirmState.message}
-        loading={confirmState.loading}
-        onCancel={() => setConfirmState((prev) => ({ ...prev, open: false }))}
-        onConfirm={() => void confirmState.onConfirm()}
+  const content =
+    loading && !db ? null : !currentUser || !db ? (
+      <LoginView
+        accounts={db?.accounts || []}
+        needsBootstrap={needsBootstrap}
+        bootstrapping={bootstrapping}
+        offline={offline}
+        onBootstrap={handleBootstrap}
+        onLoginSuccess={handleLoginSuccess}
       />
+    ) : (() => {
+      const allowedNav = NAV_ITEMS.filter((item) => item.roles.includes(currentUser.role));
+      const safeView = allowedNav.some((item) => item.id === currentView) ? currentView : allowedNav[0].id;
+      const activeNav = allowedNav.find((item) => item.id === safeView) || allowedNav[0];
+      return (
+        <div className="flex min-h-screen bg-[#f4f6f5]">
+          <ConfirmDialog
+            open={confirmState.open}
+            title={confirmState.title}
+            message={confirmState.message}
+            loading={confirmState.loading}
+            onCancel={() => setConfirmState((prev) => ({ ...prev, open: false }))}
+            onConfirm={() => void confirmState.onConfirm()}
+          />
 
       {sidebarOpen && (
         <div
@@ -951,7 +948,7 @@ function ERaportApp() {
         </main>
 
         <footer className="no-print border-t border-slate-200 bg-white px-6 py-3 text-center text-xs text-slate-400">
-          © 2026 E-Raport {db.settings.schoolName} · Terhubung ke Firebase Firestore
+          © 2026 E-Raport {db.settings.schoolName}
         </footer>
       </div>
 
@@ -970,7 +967,26 @@ function ERaportApp() {
           </div>
         )}
       </Modal>
-    </div>
+        </div>
+      );
+    })();
+
+  return (
+    <>
+      <ToastContainer toasts={toasts} />
+      {content}
+      {splashVisible && (
+        <SplashScreen
+          exiting={splashExiting}
+          ready={!loading}
+          schoolName={db?.settings.schoolName || 'Pondok Pesantren Miftahul Ulum Kalisat'}
+          onSkip={() => {
+            setSplashMinDone(true);
+            setSplashVisible(false);
+          }}
+        />
+      )}
+    </>
   );
 }
 

@@ -54,11 +54,17 @@ export function DashboardView({
   const [annBody, setAnnBody] = useState('');
   const [savingAnn, setSavingAnn] = useState(false);
 
+  const validGrades = useMemo(() => {
+    const studentIds = new Set(db.students.map((s) => s.id));
+    const subjectIds = new Set(db.subjects.map((m) => m.id));
+    return db.grades.filter((g) => studentIds.has(g.studentId) && subjectIds.has(g.subjectId));
+  }, [db.grades, db.students, db.subjects]);
+
   const avgAll = useMemo(() => {
-    if (db.grades.length === 0) return '0.0';
-    const sum = db.grades.reduce((acc, g) => acc + calcFinalScore(g), 0);
-    return (sum / db.grades.length).toFixed(1);
-  }, [db.grades]);
+    if (validGrades.length === 0) return '0.0';
+    const sum = validGrades.reduce((acc, g) => acc + calcFinalScore(g), 0);
+    return (sum / validGrades.length).toFixed(1);
+  }, [validGrades]);
 
   const activeStudentsCount = useMemo(
     () => db.students.filter((s) => s.status === 'Aktif').length,
@@ -68,17 +74,17 @@ export function DashboardView({
   const classChartData = useMemo(() => {
     return db.classes.map((c) => {
       const studentIds = new Set(db.students.filter((s) => s.classId === c.id).map((s) => s.id));
-      const classGrades = db.grades.filter((g) => studentIds.has(g.studentId));
+      const classGrades = validGrades.filter((g) => studentIds.has(g.studentId));
       const avg = classGrades.length
         ? Number((classGrades.reduce((sum, g) => sum + calcFinalScore(g), 0) / classGrades.length).toFixed(1))
         : 0;
       return { name: c.name, rataRata: avg };
     });
-  }, [db.classes, db.students, db.grades]);
+  }, [db.classes, db.students, validGrades]);
 
   const predicateChartData = useMemo(() => {
     const counts = { A: 0, B: 0, C: 0, D: 0 };
-    db.grades.forEach((g) => {
+    validGrades.forEach((g) => {
       const p = getPredicate(calcFinalScore(g)).p;
       counts[p] += 1;
     });
@@ -88,7 +94,7 @@ export function DashboardView({
       { name: 'Predikat C', value: counts.C },
       { name: 'Predikat D', value: counts.D },
     ];
-  }, [db.grades]);
+  }, [validGrades]);
 
   async function submitAnnouncement(e: React.FormEvent) {
     e.preventDefault();
@@ -162,18 +168,24 @@ export function DashboardView({
             Perkembangan Akademik per Kelas
           </h3>
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={classChartData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#475569' }} axisLine={{ stroke: '#cbd5e1' }} tickLine={false} />
-                <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  contentStyle={{ borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '12px' }}
-                  formatter={(value) => [value, 'Rata-rata']}
-                />
-                <Bar dataKey="rataRata" fill="#065f46" radius={[6, 6, 0, 0]} maxBarSize={56} />
-              </BarChart>
-            </ResponsiveContainer>
+            {classChartData.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-sm text-slate-400">
+                Belum ada data kelas untuk ditampilkan.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={classChartData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#475569' }} axisLine={{ stroke: '#cbd5e1' }} tickLine={false} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: '#475569' }} axisLine={false} tickLine={false} />
+                  <Tooltip
+                    contentStyle={{ borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '12px' }}
+                    formatter={(value) => [value, 'Rata-rata']}
+                  />
+                  <Bar dataKey="rataRata" fill="#065f46" radius={[6, 6, 0, 0]} maxBarSize={56} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 
@@ -182,27 +194,33 @@ export function DashboardView({
             Distribusi Predikat Nilai
           </h3>
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={predicateChartData}
-                  cx="50%"
-                  cy="45%"
-                  innerRadius={52}
-                  outerRadius={82}
-                  paddingAngle={2}
-                  dataKey="value"
-                >
-                  {predicateChartData.map((entry, idx) => (
-                    <Cell key={entry.name} fill={PREDICATE_COLORS[idx % PREDICATE_COLORS.length]} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={{ borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '12px' }}
-                />
-                <Legend wrapperStyle={{ fontSize: '12px' }} />
-              </PieChart>
-            </ResponsiveContainer>
+            {validGrades.length === 0 ? (
+              <div className="flex h-full items-center justify-center text-sm text-slate-400">
+                Belum ada data nilai untuk ditampilkan.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={predicateChartData}
+                    cx="50%"
+                    cy="45%"
+                    innerRadius={52}
+                    outerRadius={82}
+                    paddingAngle={2}
+                    dataKey="value"
+                  >
+                    {predicateChartData.map((entry, idx) => (
+                      <Cell key={entry.name} fill={PREDICATE_COLORS[idx % PREDICATE_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{ borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '12px' }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '12px' }} />
+                </PieChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>
