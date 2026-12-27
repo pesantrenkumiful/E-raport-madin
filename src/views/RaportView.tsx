@@ -253,13 +253,12 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
 
       <div className="print-sheet mx-auto max-w-[210mm] rounded-xl border border-slate-200 bg-white p-8 text-slate-900 shadow-sm sm:p-10">
         <div className="mb-5 flex items-center justify-between border-b-4 border-double border-emerald-900 pb-4">
-          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-2 border-amber-500 bg-[#042f24] text-amber-300">
-            <svg className="h-8 w-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 3c-2.5 2-4 4.5-4 7h8c0-2.5-1.5-5-4-7Z" />
-              <path d="M4 21V11a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v10" />
-              <path d="M9 21v-5a3 3 0 0 1 6 0v5" />
-              <path d="M2 21h20" />
-            </svg>
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center">
+            <img
+              src="/assets/aistudio/image_33228353.png"
+              alt="Logo PP Miftahul Ulum Kalisat"
+              className="h-16 w-16 object-contain"
+            />
           </div>
           <div className="flex-1 px-4 text-center">
             <p className="text-[11px] font-semibold tracking-widest text-emerald-900">YAYASAN PENDIDIKAN ISLAM</p>
@@ -268,10 +267,12 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
             </h1>
             <p className="mt-0.5 text-[11px] text-slate-600">{db.settings.address}</p>
           </div>
-          <div className="w-16 shrink-0 text-right font-mono text-[10px] text-slate-500">
-            A4
-            <br />
-            E-RAPORT
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full">
+            <img
+              src="/assets/aistudio/lulusan_2025_53d0aaae.png"
+              alt="Logo Pondok Pesantren Miftahul Ulum"
+              className="h-full w-full scale-[1.02] object-cover"
+            />
           </div>
         </div>
 
