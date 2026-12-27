@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Award,
   BookOpen,
+  Database,
   Lock,
   LockOpen,
   Megaphone,
@@ -36,6 +37,7 @@ interface DashboardViewProps {
   onToggleLock: () => Promise<void>;
   onAddAnnouncement: (title: string, body: string) => Promise<void>;
   onDeleteAnnouncement: (ann: Announcement) => void;
+  onImportRealRoster?: () => Promise<void>;
 }
 
 const PREDICATE_COLORS = ['#065f46', '#0284c7', '#c89d2b', '#dc2626'];
@@ -47,12 +49,14 @@ export function DashboardView({
   onToggleLock,
   onAddAnnouncement,
   onDeleteAnnouncement,
+  onImportRealRoster,
 }: DashboardViewProps) {
   const canManageAnn = currentUser.role === 'admin' || currentUser.role === 'kepala';
   const [annOpen, setAnnOpen] = useState(false);
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
   const [savingAnn, setSavingAnn] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   const validGrades = useMemo(() => {
     const studentIds = new Set(db.students.map((s) => s.id));
@@ -112,8 +116,42 @@ export function DashboardView({
     }
   }
 
+  async function handleImportRoster() {
+    if (!onImportRealRoster) return;
+    setImporting(true);
+    try {
+      await onImportRealRoster();
+    } catch {
+      // error toast handled by App
+    } finally {
+      setImporting(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
+      {currentUser.role === 'admin' && onImportRealRoster && db.students.length === 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-5 py-4 text-sm text-emerald-950">
+          <div className="flex items-center gap-3">
+            <Database className="h-5 w-5 shrink-0 text-emerald-800" />
+            <div>
+              <p className="font-display font-bold">209 Data Santri Resmi (9 Kelas) Siap Dimuat</p>
+              <p className="text-xs text-emerald-800/85">
+                Impor daftar santri dari 9 file PDF (Awwaliyah 1A–3B &amp; Wustho 1–3) ke database dalam satu klik.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => void handleImportRoster()}
+            className="rounded-xl bg-[#064e3b] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#065f46] disabled:opacity-60"
+          >
+            {importing ? 'Mengimpor...' : 'Muat 209 Data Santri'}
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-5">
           <div>

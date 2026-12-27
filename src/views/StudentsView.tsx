@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import { Database, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Account, DatabaseSnapshot, Gender, Student, StudentStatus } from '../lib/types';
 import { compressImageFile, getInitials, makeId } from '../lib/helpers';
@@ -10,6 +10,7 @@ interface StudentsViewProps {
   currentUser: Account;
   onSaveStudent: (student: Student, isNew: boolean) => Promise<void>;
   onDeleteStudent: (student: Student) => void;
+  onImportRealRoster?: () => Promise<void>;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -18,6 +19,7 @@ export function StudentsView({
   currentUser,
   onSaveStudent,
   onDeleteStudent,
+  onImportRealRoster,
   onToast,
 }: StudentsViewProps) {
   const canEdit = currentUser.role === 'admin';
@@ -26,6 +28,7 @@ export function StudentsView({
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
   const [saving, setSaving] = useState(false);
+  const [importing, setImporting] = useState(false);
 
   const [nis, setNis] = useState('');
   const [name, setName] = useState('');
@@ -58,13 +61,13 @@ export function StudentsView({
       setEditing(student);
       setNis(student.nis);
       setName(student.name);
-      setBirthPlace(student.birthPlace);
-      setBirthDate(student.birthDate);
+      setBirthPlace(student.birthPlace === '-' ? '' : student.birthPlace);
+      setBirthDate(student.birthDate === '-' ? '' : student.birthDate);
       setGender(student.gender);
       setClassId(student.classId);
-      setParentName(student.parentName);
+      setParentName(student.parentName === '-' ? '' : student.parentName);
       setStatus(student.status);
-      setAddress(student.address);
+      setAddress(student.address === '-' ? '' : student.address);
       setPhoto(student.photo || '');
     } else {
       setEditing(null);
@@ -105,13 +108,13 @@ export function StudentsView({
         id: editing?.id || makeId('s'),
         nis: nis.trim(),
         name: name.trim(),
-        birthPlace: birthPlace.trim(),
-        birthDate,
+        birthPlace: birthPlace.trim() || '-',
+        birthDate: birthDate.trim() || '-',
         gender,
         classId: resolvedClassId,
-        parentName: parentName.trim(),
+        parentName: parentName.trim() || '-',
         status,
-        address: address.trim(),
+        address: address.trim() || '-',
         photo,
       };
       await onSaveStudent(payload, !editing);
@@ -120,6 +123,18 @@ export function StudentsView({
       // error toast handled by App
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleImportRoster() {
+    if (!onImportRealRoster) return;
+    setImporting(true);
+    try {
+      await onImportRealRoster();
+    } catch {
+      // error toast handled by App
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -144,6 +159,28 @@ export function StudentsView({
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5">
+      {canEdit && onImportRealRoster && db.students.length === 0 && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3.5 text-sm text-emerald-950">
+          <div className="flex items-center gap-3">
+            <Database className="h-5 w-5 shrink-0 text-emerald-800" />
+            <div>
+              <p className="font-semibold">Data Santri Resmi (209 Santri · 9 Kelas) Siap Dimuat</p>
+              <p className="text-xs text-emerald-800/85">
+                Klik tombol untuk langsung menyimpan daftar santri dari 9 file PDF (Awwaliyah 1A–3B &amp; Wustho 1–3) ke database.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => void handleImportRoster()}
+            className="rounded-lg bg-[#064e3b] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#065f46] disabled:opacity-60"
+          >
+            {importing ? 'Mengimpor...' : 'Muat 209 Data Santri'}
+          </button>
+        </div>
+      )}
+
       <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div className="flex flex-1 flex-wrap gap-2">
           <div className="relative min-w-[210px] flex-1 max-w-sm">
@@ -171,6 +208,17 @@ export function StudentsView({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {canEdit && onImportRealRoster && db.students.length > 0 && (
+            <button
+              type="button"
+              disabled={importing}
+              onClick={() => void handleImportRoster()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-60"
+            >
+              <Database className="h-4 w-4" />
+              {importing ? 'Mengimpor...' : 'Impor Data PDF (209)'}
+            </button>
+          )}
           <button
             type="button"
             onClick={handleExportExcel}
@@ -287,12 +335,12 @@ export function StudentsView({
             <input required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Tempat Lahir</label>
-            <input required maxLength={80} value={birthPlace} onChange={(e) => setBirthPlace(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
+            <label className="mb-1 block text-xs font-semibold text-slate-700">Tempat Lahir (Opsional)</label>
+            <input maxLength={80} value={birthPlace} onChange={(e) => setBirthPlace(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Tanggal Lahir</label>
-            <input required type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
+            <label className="mb-1 block text-xs font-semibold text-slate-700">Tanggal Lahir (Opsional)</label>
+            <input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Jenis Kelamin</label>
@@ -316,8 +364,8 @@ export function StudentsView({
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Nama Orang Tua / Wali</label>
-            <input required maxLength={120} value={parentName} onChange={(e) => setParentName(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
+            <label className="mb-1 block text-xs font-semibold text-slate-700">Nama Orang Tua / Wali (Opsional)</label>
+            <input maxLength={120} value={parentName} onChange={(e) => setParentName(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Status</label>
@@ -328,8 +376,8 @@ export function StudentsView({
             </select>
           </div>
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Alamat</label>
-            <input required maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
+            <label className="mb-1 block text-xs font-semibold text-slate-700">Alamat (Opsional)</label>
+            <input maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
           </div>
           <div className="sm:col-span-2">
             <label className="mb-1 block text-xs font-semibold text-slate-700">Foto Santri (Opsional, dikompres otomatis)</label>

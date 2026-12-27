@@ -61,10 +61,6 @@ export function LoginView({
         setError('Username atau kata sandi tidak sesuai.');
         return;
       }
-      if (matched.role === 'admin') {
-        setError('Khusus akun Admin, silakan masuk menggunakan tombol Masuk Admin dengan Google di bawah.');
-        return;
-      }
       onLoginSuccess(matched);
     } finally {
       setSubmitting(false);
@@ -197,7 +193,7 @@ export function LoginView({
               Masuk ke Sistem
             </h2>
             <p className="mt-1 text-sm text-slate-500">
-              Gunakan username dan kata sandi untuk Kepala Pondok, Ustaz/Ustazah, Wali Kelas, atau Santri. Khusus Admin, masuk menggunakan akun Google.
+              Gunakan username dan kata sandi untuk masuk. Khusus Administrator, juga tersedia login menggunakan akun Google resmi.
             </p>
           </div>
 
@@ -237,7 +233,7 @@ export function LoginView({
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Contoh: ustaz / wali / santri"
+                  placeholder="Contoh: admin / ustaz / wali / santri"
                   autoComplete="username"
                   className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 outline-none transition focus:border-[#064e3b] focus:ring-2 focus:ring-[#064e3b]/15"
                 />

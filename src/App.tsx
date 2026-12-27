@@ -43,6 +43,9 @@ import {
   deleteSubjectDoc,
   deleteTeacherDoc,
   fetchAllData,
+  importRealRosterToFirestore,
+  importRealSubjectsToFirestore,
+  importRealTeachersToFirestore,
   saveAccountDoc,
   saveAkhlakDoc,
   saveAnnouncementDoc,
@@ -159,13 +162,6 @@ function ERaportApp() {
             const restored = snapshot.accounts.find((a) => a.id === savedUid);
             if (!restored) {
               sessionStorage.removeItem(SESSION_KEY);
-            } else if (restored.role === 'admin') {
-              const verifiedEmail = initialAuthUser?.email?.trim().toLowerCase() || '';
-              if (initialAuthUser?.emailVerified && verifiedEmail === ADMIN_GOOGLE_EMAIL.toLowerCase()) {
-                setCurrentUser(restored);
-              } else {
-                sessionStorage.removeItem(SESSION_KEY);
-              }
             } else {
               setCurrentUser(restored);
             }
@@ -643,6 +639,9 @@ function ERaportApp() {
             }
           : prev
       );
+      if (!isNew && currentUser.id === account.id) {
+        setCurrentUser(account);
+      }
       addToast('Akun pengguna berhasil disimpan.');
     } catch (err) {
       addToast('Gagal menyimpan akun pengguna.', 'error');
@@ -743,6 +742,78 @@ function ERaportApp() {
         }
       },
     });
+  }
+
+  async function handleImportRealRoster() {
+    if (!currentUser) return;
+    try {
+      const result = await importRealRosterToFirestore(currentUser.name);
+      setDb((prev) => {
+        if (!prev) return prev;
+        const mergeById = <T extends { id: string }>(existing: T[], incoming: T[]) => {
+          const map = new Map<string, T>();
+          existing.forEach((item) => map.set(item.id, item));
+          incoming.forEach((item) => map.set(item.id, item));
+          return Array.from(map.values());
+        };
+        return {
+          ...prev,
+          teachers: mergeById(prev.teachers, result.teachers),
+          classes: mergeById(prev.classes, result.classes),
+          subjects: mergeById(prev.subjects, result.subjects),
+          students: mergeById(prev.students, result.students),
+          auditLog: [result.log, ...prev.auditLog].slice(0, 100),
+        };
+      });
+      addToast(`${result.students.length} data santri dan ${result.classes.length} kelas berhasil dimuat.`);
+    } catch (err) {
+      addToast('Gagal mengimpor data santri ke database.', 'error');
+      throw err;
+    }
+  }
+
+  async function handleImportRealTeachers() {
+    if (!currentUser) return;
+    try {
+      const result = await importRealTeachersToFirestore(currentUser.name);
+      setDb((prev) => {
+        if (!prev) return prev;
+        const map = new Map<string, Teacher>();
+        prev.teachers.forEach((t) => map.set(t.id, t));
+        result.teachers.forEach((t) => map.set(t.id, t));
+        return {
+          ...prev,
+          teachers: Array.from(map.values()),
+          auditLog: [result.log, ...prev.auditLog].slice(0, 100),
+        };
+      });
+      addToast(`${result.teachers.length} data guru resmi berhasil dimuat.`);
+    } catch (err) {
+      addToast('Gagal mengimpor data guru ke database.', 'error');
+      throw err;
+    }
+  }
+
+  async function handleImportRealSubjects() {
+    if (!currentUser) return;
+    try {
+      const result = await importRealSubjectsToFirestore(currentUser.name);
+      setDb((prev) => {
+        if (!prev) return prev;
+        const map = new Map<string, Subject>();
+        prev.subjects.forEach((m) => map.set(m.id, m));
+        result.subjects.forEach((m) => map.set(m.id, m));
+        return {
+          ...prev,
+          subjects: Array.from(map.values()),
+          auditLog: [result.log, ...prev.auditLog].slice(0, 100),
+        };
+      });
+      addToast(`${result.subjects.length} mata pelajaran resmi berhasil dimuat.`);
+    } catch (err) {
+      addToast('Gagal mengimpor mata pelajaran ke database.', 'error');
+      throw err;
+    }
   }
 
   const content =
@@ -891,6 +962,7 @@ function ERaportApp() {
               onToggleLock={handleToggleLock}
               onAddAnnouncement={handleAddAnnouncement}
               onDeleteAnnouncement={handleDeleteAnnouncement}
+              onImportRealRoster={handleImportRealRoster}
             />
           )}
           {safeView === 'students' && (
@@ -899,6 +971,7 @@ function ERaportApp() {
               currentUser={currentUser}
               onSaveStudent={handleSaveStudent}
               onDeleteStudent={handleDeleteStudent}
+              onImportRealRoster={handleImportRealRoster}
               onToast={addToast}
             />
           )}
@@ -912,6 +985,8 @@ function ERaportApp() {
               onDeleteTeacher={handleDeleteTeacher}
               onSaveSubject={handleSaveSubject}
               onDeleteSubject={handleDeleteSubject}
+              onImportRealTeachers={handleImportRealTeachers}
+              onImportRealSubjects={handleImportRealSubjects}
             />
           )}
           {safeView === 'grades' && <GradesView db={db} onSaveGrade={handleSaveGrade} />}

@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { BookOpen, Plus, School, Trash2, Users } from 'lucide-react';
+import { BookOpen, Pencil, Plus, School, Search, Trash2, Upload, Users, X } from 'lucide-react';
 import { Account, ClassRoom, DatabaseSnapshot, Subject, Teacher } from '../lib/types';
 import { makeId } from '../lib/helpers';
+import { REAL_SUBJECTS, REAL_TEACHERS } from '../lib/realSantriData';
 import { Modal } from '../components/Modal';
 
 interface ClassesViewProps {
@@ -13,6 +14,8 @@ interface ClassesViewProps {
   onDeleteTeacher: (teacher: Teacher) => void;
   onSaveSubject: (subject: Subject, isNew: boolean) => Promise<void>;
   onDeleteSubject: (subject: Subject) => void;
+  onImportRealTeachers?: () => Promise<void>;
+  onImportRealSubjects?: () => Promise<void>;
 }
 
 export function ClassesView({
@@ -24,10 +27,18 @@ export function ClassesView({
   onDeleteTeacher,
   onSaveSubject,
   onDeleteSubject,
+  onImportRealTeachers,
+  onImportRealSubjects,
 }: ClassesViewProps) {
   const isAdmin = currentUser.role === 'admin';
   const [modalType, setModalType] = useState<'class' | 'teacher' | 'subject' | null>(null);
+  const [editingClass, setEditingClass] = useState<ClassRoom | null>(null);
+  const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
+  const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
   const [saving, setSaving] = useState(false);
+  const [importingTeachers, setImportingTeachers] = useState(false);
+  const [importingSubjects, setImportingSubjects] = useState(false);
+  const [teacherSearch, setTeacherSearch] = useState('');
 
   const [clName, setClName] = useState('');
   const [clLevel, setClLevel] = useState('');
@@ -47,33 +58,100 @@ export function ClassesView({
     return map;
   }, [db.teachers]);
 
-  function openClassModal() {
-    setClName('');
-    setClLevel('');
-    setClWaliId(db.teachers[0]?.id || '');
+  const missingTeachersCount = useMemo(() => {
+    const existingIds = new Set(db.teachers.map((t) => t.id));
+    return REAL_TEACHERS.filter((t) => !existingIds.has(t.id)).length;
+  }, [db.teachers]);
+
+  const filteredTeachers = useMemo(() => {
+    const q = teacherSearch.trim().toLowerCase();
+    if (!q) return db.teachers;
+    return db.teachers.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.nip.toLowerCase().includes(q) ||
+        t.specialty.toLowerCase().includes(q)
+    );
+  }, [db.teachers, teacherSearch]);
+
+  const missingSubjectsCount = useMemo(() => {
+    const existingIds = new Set(db.subjects.map((m) => m.id));
+    return REAL_SUBJECTS.filter((m) => !existingIds.has(m.id)).length;
+  }, [db.subjects]);
+
+  async function handleImportTeachersClick() {
+    if (!isAdmin || !onImportRealTeachers || importingTeachers) return;
+    setImportingTeachers(true);
+    try {
+      await onImportRealTeachers();
+    } catch {
+      // error toast handled by App
+    } finally {
+      setImportingTeachers(false);
+    }
+  }
+
+  async function handleImportSubjectsClick() {
+    if (!isAdmin || !onImportRealSubjects || importingSubjects) return;
+    setImportingSubjects(true);
+    try {
+      await onImportRealSubjects();
+    } catch {
+      // error toast handled by App
+    } finally {
+      setImportingSubjects(false);
+    }
+  }
+
+  function closeModal() {
+    setModalType(null);
+    setEditingClass(null);
+    setEditingTeacher(null);
+    setEditingSubject(null);
+  }
+
+  function openClassModal(cls?: ClassRoom) {
+    if (!isAdmin) return;
+    setEditingClass(cls || null);
+    setClName(cls ? cls.name : '');
+    setClLevel(cls ? cls.level : '');
+    setClWaliId(cls ? cls.waliId || '' : db.teachers[0]?.id || '');
     setModalType('class');
   }
 
-  function openTeacherModal() {
-    setTcNip('');
-    setTcName('');
-    setTcSpec('');
+  function openTeacherModal(teacher?: Teacher) {
+    if (!isAdmin) return;
+    setEditingTeacher(teacher || null);
+    setTcNip(teacher ? teacher.nip : '');
+    setTcName(teacher ? teacher.name : '');
+    setTcSpec(teacher ? teacher.specialty : '');
     setModalType('teacher');
   }
 
-  function openSubjectModal() {
-    setSbCode('');
-    setSbName('');
-    setSbKkm(75);
+  function openSubjectModal(subject?: Subject) {
+    if (!isAdmin) return;
+    setEditingSubject(subject || null);
+    setSbCode(subject ? subject.code : '');
+    setSbName(subject ? subject.name : '');
+    setSbKkm(subject ? subject.kkm : 75);
     setModalType('subject');
   }
 
   async function handleSaveClass(e: React.FormEvent) {
     e.preventDefault();
+    if (!isAdmin) return;
     setSaving(true);
     try {
-      await onSaveClass({ id: makeId('c'), name: clName.trim(), level: clLevel.trim(), waliId: clWaliId }, true);
-      setModalType(null);
+      await onSaveClass(
+        {
+          id: editingClass ? editingClass.id : makeId('c'),
+          name: clName.trim(),
+          level: clLevel.trim(),
+          waliId: clWaliId,
+        },
+        !editingClass
+      );
+      closeModal();
     } catch {
       // error toast handled by App
     } finally {
@@ -83,10 +161,19 @@ export function ClassesView({
 
   async function handleSaveTeacher(e: React.FormEvent) {
     e.preventDefault();
+    if (!isAdmin) return;
     setSaving(true);
     try {
-      await onSaveTeacher({ id: makeId('t'), nip: tcNip.trim(), name: tcName.trim(), specialty: tcSpec.trim() }, true);
-      setModalType(null);
+      await onSaveTeacher(
+        {
+          id: editingTeacher ? editingTeacher.id : makeId('t'),
+          nip: tcNip.trim(),
+          name: tcName.trim(),
+          specialty: tcSpec.trim(),
+        },
+        !editingTeacher
+      );
+      closeModal();
     } catch {
       // error toast handled by App
     } finally {
@@ -96,13 +183,21 @@ export function ClassesView({
 
   async function handleSaveSubject(e: React.FormEvent) {
     e.preventDefault();
+    if (!isAdmin) return;
     setSaving(true);
     try {
+      const parsedKkm = Number(sbKkm);
+      const safeKkm = Number.isFinite(parsedKkm) ? Math.min(100, Math.max(0, parsedKkm)) : 75;
       await onSaveSubject(
-        { id: makeId('m'), code: sbCode.trim().toUpperCase(), name: sbName.trim(), kkm: Number(sbKkm) || 75 },
-        true
+        {
+          id: editingSubject ? editingSubject.id : makeId('m'),
+          code: sbCode.trim().toUpperCase(),
+          name: sbName.trim(),
+          kkm: safeKkm,
+        },
+        !editingSubject
       );
-      setModalType(null);
+      closeModal();
     } catch {
       // error toast handled by App
     } finally {
@@ -121,7 +216,7 @@ export function ClassesView({
           {isAdmin && (
             <button
               type="button"
-              onClick={openClassModal}
+              onClick={() => openClassModal()}
               className="inline-flex items-center gap-1 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46]"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -139,14 +234,26 @@ export function ClassesView({
                 </div>
               </div>
               {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => onDeleteClass(c)}
-                  aria-label={`Hapus kelas ${c.name}`}
-                  className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                <div className="inline-flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openClassModal(c)}
+                    aria-label={`Edit kelas ${c.name}`}
+                    title="Edit kelas"
+                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-emerald-50 hover:text-[#064e3b]"
+                  >
+                    <Pencil className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteClass(c)}
+                    aria-label={`Hapus kelas ${c.name}`}
+                    title="Hapus kelas"
+                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
               )}
             </div>
           ))}
@@ -154,64 +261,151 @@ export function ClassesView({
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5">
-        <div className="mb-4 flex items-center justify-between gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-amber-700" />
-            <h3 className="font-display text-sm font-bold text-slate-900">Data Ustaz & Ustazah</h3>
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              Data Ustaz & Ustazah ({db.teachers.length})
+            </h3>
           </div>
           {isAdmin && (
-            <button
-              type="button"
-              onClick={openTeacherModal}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Tambah
-            </button>
-          )}
-        </div>
-        <div className="divide-y divide-slate-100">
-          {db.teachers.map((t) => (
-            <div key={t.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-              <div>
-                <div className="text-sm font-semibold text-slate-900">{t.name}</div>
-                <div className="text-xs text-slate-500">
-                  <span className="font-mono tabular-nums">{t.nip}</span> · {t.specialty}
-                </div>
-              </div>
-              {isAdmin && (
+            <div className="flex flex-wrap items-center gap-2">
+              {onImportRealTeachers && missingTeachersCount > 0 && (
                 <button
                   type="button"
-                  onClick={() => onDeleteTeacher(t)}
-                  aria-label={`Hapus pengajar ${t.name}`}
-                  className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                  disabled={importingTeachers}
+                  onClick={() => void handleImportTeachersClick()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100 disabled:opacity-60"
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Upload className="h-3.5 w-3.5" />
+                  {importingTeachers
+                    ? 'Memuat...'
+                    : db.teachers.length <= 1
+                      ? `Impor ${REAL_TEACHERS.length} Guru`
+                      : `Lengkapi ${missingTeachersCount} Guru`}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => openTeacherModal()}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah
+              </button>
             </div>
-          ))}
+          )}
+        </div>
+
+        {db.teachers.length > 8 && (
+          <div className="relative mb-3">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={teacherSearch}
+              onChange={(e) => setTeacherSearch(e.target.value)}
+              placeholder="Cari nama, kode, atau mapel guru..."
+              className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2 pr-8 pl-8 text-xs text-slate-800 outline-none focus:border-[#064e3b] focus:bg-white"
+            />
+            {teacherSearch && (
+              <button
+                type="button"
+                onClick={() => setTeacherSearch('')}
+                aria-label="Hapus pencarian guru"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="max-h-[480px] divide-y divide-slate-100 overflow-y-auto pr-1">
+          {filteredTeachers.length === 0 ? (
+            <p className="py-6 text-center text-xs text-slate-400">
+              {db.teachers.length === 0
+                ? 'Belum ada data guru. Klik "Impor 36 Guru" untuk memuat daftar resmi.'
+                : 'Tidak ada guru yang cocok dengan pencarian.'}
+            </p>
+          ) : (
+            filteredTeachers.map((t) => (
+              <div key={t.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-slate-900">{t.name}</div>
+                  <div className="text-xs text-slate-500">
+                    <span className="font-mono tabular-nums">{t.nip}</span> · {t.specialty}
+                  </div>
+                </div>
+                {isAdmin && (
+                  <div className="inline-flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openTeacherModal(t)}
+                      aria-label={`Edit pengajar ${t.name}`}
+                      title="Edit pengajar"
+                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-emerald-50 hover:text-[#064e3b]"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteTeacher(t)}
+                      aria-label={`Hapus pengajar ${t.name}`}
+                      title="Hapus pengajar"
+                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))
+          )}
         </div>
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-2">
-        <div className="mb-4 flex items-center justify-between gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-sky-700" />
-            <h3 className="font-display text-sm font-bold text-slate-900">Daftar Mata Pelajaran Pesantren</h3>
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              Daftar Mata Pelajaran Pesantren ({db.subjects.length})
+            </h3>
           </div>
           {isAdmin && (
-            <button
-              type="button"
-              onClick={openSubjectModal}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Tambah Mapel
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {onImportRealSubjects && missingSubjectsCount > 0 && (
+                <button
+                  type="button"
+                  disabled={importingSubjects}
+                  onClick={() => void handleImportSubjectsClick()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-900 transition hover:bg-sky-100 disabled:opacity-60"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  {importingSubjects
+                    ? 'Memuat...'
+                    : db.subjects.length <= 1
+                      ? `Impor ${REAL_SUBJECTS.length} Mapel`
+                      : `Lengkapi ${missingSubjectsCount} Mapel`}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openSubjectModal()}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Mapel
+              </button>
+            </div>
           )}
         </div>
 
+        {db.subjects.length === 0 ? (
+          <p className="py-6 text-center text-xs text-slate-400">
+            Belum ada mata pelajaran. Klik &quot;Impor {REAL_SUBJECTS.length} Mapel&quot; untuk memuat daftar resmi.
+          </p>
+        ) : (
         <div className="grid grid-cols-1 gap-x-6 divide-y divide-slate-100 sm:grid-cols-2 lg:grid-cols-3">
           {db.subjects.map((m) => (
             <div key={m.id} className="flex items-center justify-between gap-3 py-3">
@@ -223,21 +417,34 @@ export function ClassesView({
                 </div>
               </div>
               {isAdmin && (
-                <button
-                  type="button"
-                  onClick={() => onDeleteSubject(m)}
-                  aria-label={`Hapus mapel ${m.name}`}
-                  className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <div className="inline-flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => openSubjectModal(m)}
+                    aria-label={`Edit mapel ${m.name}`}
+                    title="Edit mapel"
+                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-emerald-50 hover:text-[#064e3b]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteSubject(m)}
+                    aria-label={`Hapus mapel ${m.name}`}
+                    title="Hapus mapel"
+                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               )}
             </div>
           ))}
         </div>
+        )}
       </div>
 
-      <Modal open={modalType === 'class'} title="Tambah Kelas" onClose={() => setModalType(null)} maxWidthClass="max-w-md">
+      <Modal open={isAdmin && modalType === 'class'} title={editingClass ? 'Edit Kelas' : 'Tambah Kelas'} onClose={closeModal} maxWidthClass="max-w-md">
         <form onSubmit={handleSaveClass} className="space-y-3.5 text-sm">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Nama Kelas</label>
@@ -250,6 +457,7 @@ export function ClassesView({
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Wali Kelas</label>
             <select value={clWaliId} onChange={(e) => setClWaliId(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]">
+              <option value="">— Belum dipilih —</option>
               {db.teachers.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -258,17 +466,17 @@ export function ClassesView({
             </select>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalType(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">
+            <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">
               Batal
             </button>
             <button type="submit" disabled={saving} className="rounded-lg bg-[#064e3b] px-4 py-2 text-sm font-semibold text-white">
-              {saving ? 'Menyimpan...' : 'Simpan'}
+              {saving ? 'Menyimpan...' : editingClass ? 'Simpan Perubahan' : 'Simpan'}
             </button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={modalType === 'teacher'} title="Tambah Ustaz / Ustazah" onClose={() => setModalType(null)} maxWidthClass="max-w-md">
+      <Modal open={isAdmin && modalType === 'teacher'} title={editingTeacher ? 'Edit Ustaz / Ustazah' : 'Tambah Ustaz / Ustazah'} onClose={closeModal} maxWidthClass="max-w-md">
         <form onSubmit={handleSaveTeacher} className="space-y-3.5 text-sm">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">NIP / Kode</label>
@@ -283,17 +491,17 @@ export function ClassesView({
             <input required maxLength={150} value={tcSpec} onChange={(e) => setTcSpec(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalType(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">
+            <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">
               Batal
             </button>
             <button type="submit" disabled={saving} className="rounded-lg bg-[#064e3b] px-4 py-2 text-sm font-semibold text-white">
-              {saving ? 'Menyimpan...' : 'Simpan'}
+              {saving ? 'Menyimpan...' : editingTeacher ? 'Simpan Perubahan' : 'Simpan'}
             </button>
           </div>
         </form>
       </Modal>
 
-      <Modal open={modalType === 'subject'} title="Tambah Mata Pelajaran" onClose={() => setModalType(null)} maxWidthClass="max-w-md">
+      <Modal open={isAdmin && modalType === 'subject'} title={editingSubject ? 'Edit Mata Pelajaran' : 'Tambah Mata Pelajaran'} onClose={closeModal} maxWidthClass="max-w-md">
         <form onSubmit={handleSaveSubject} className="space-y-3.5 text-sm">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Kode Mapel</label>
@@ -308,11 +516,11 @@ export function ClassesView({
             <input required type="number" min={0} max={100} value={sbKkm} onChange={(e) => setSbKkm(Number(e.target.value))} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalType(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">
+            <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">
               Batal
             </button>
             <button type="submit" disabled={saving} className="rounded-lg bg-[#064e3b] px-4 py-2 text-sm font-semibold text-white">
-              {saving ? 'Menyimpan...' : 'Simpan'}
+              {saving ? 'Menyimpan...' : editingSubject ? 'Simpan Perubahan' : 'Simpan'}
             </button>
           </div>
         </form>

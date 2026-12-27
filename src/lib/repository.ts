@@ -29,6 +29,7 @@ import {
   WaliNote,
 } from './types';
 import { buildSeedSnapshot } from './seedData';
+import { REAL_CLASSES, REAL_STUDENTS, REAL_SUBJECTS, REAL_TEACHERS } from './realSantriData';
 import { formatTimestampNow, makeId, sanitizeId } from './helpers';
 
 const SETTINGS_DOC = doc(db, 'config', 'settings');
@@ -397,6 +398,105 @@ export async function seedDatabaseToFirestore(
     return snapshot;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'seed', 'bootstrap');
+  }
+}
+
+export async function importRealRosterToFirestore(activeUserName: string): Promise<{
+  teachers: Teacher[];
+  classes: ClassRoom[];
+  subjects: Subject[];
+  students: Student[];
+  log: AuditLog;
+}> {
+  const ops: BatchOp[] = [];
+  REAL_TEACHERS.forEach((t) => {
+    ops.push({ type: 'set', ref: doc(db, 'teachers', t.id), data: { ...t } });
+  });
+  REAL_CLASSES.forEach((c) => {
+    ops.push({ type: 'set', ref: doc(db, 'classes', c.id), data: { ...c } });
+  });
+  REAL_SUBJECTS.forEach((m) => {
+    ops.push({ type: 'set', ref: doc(db, 'subjects', m.id), data: { ...m } });
+  });
+  REAL_STUDENTS.forEach((s) => {
+    ops.push({ type: 'set', ref: doc(db, 'students', s.id), data: { ...s } });
+  });
+
+  try {
+    await commitInChunks(ops);
+    const log = await addAuditLogEntry(
+      activeUserName,
+      `Mengimpor ${REAL_STUDENTS.length} data santri resmi & ${REAL_CLASSES.length} kelas dari dokumen PDF`
+    );
+    return {
+      teachers: REAL_TEACHERS,
+      classes: REAL_CLASSES,
+      subjects: REAL_SUBJECTS,
+      students: REAL_STUDENTS,
+      log,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'students/import-real-roster', activeUserName);
+  }
+}
+
+export async function importRealTeachersToFirestore(activeUserName: string): Promise<{
+  teachers: Teacher[];
+  log: AuditLog;
+}> {
+  const ops: BatchOp[] = REAL_TEACHERS.map((t) => ({
+    type: 'set',
+    ref: doc(db, 'teachers', sanitizeId(t.id)),
+    data: {
+      id: sanitizeId(t.id),
+      nip: clampStr(t.nip, 40),
+      name: clampStr(t.name, 120),
+      specialty: clampStr(t.specialty, 150),
+    },
+  }));
+
+  try {
+    await commitInChunks(ops);
+    const log = await addAuditLogEntry(
+      activeUserName,
+      `Mengimpor ${REAL_TEACHERS.length} data guru resmi (Awwaliyah & Wustho)`
+    );
+    return {
+      teachers: REAL_TEACHERS,
+      log,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'teachers/import-real-teachers', activeUserName);
+  }
+}
+
+export async function importRealSubjectsToFirestore(activeUserName: string): Promise<{
+  subjects: Subject[];
+  log: AuditLog;
+}> {
+  const ops: BatchOp[] = REAL_SUBJECTS.map((m) => ({
+    type: 'set',
+    ref: doc(db, 'subjects', sanitizeId(m.id)),
+    data: {
+      id: sanitizeId(m.id),
+      code: clampStr(m.code, 16),
+      name: clampStr(m.name, 100),
+      kkm: clampNum(m.kkm, 0, 100),
+    },
+  }));
+
+  try {
+    await commitInChunks(ops);
+    const log = await addAuditLogEntry(
+      activeUserName,
+      `Mengimpor ${REAL_SUBJECTS.length} mata pelajaran resmi (Awwaliyah & Wustho)`
+    );
+    return {
+      subjects: REAL_SUBJECTS,
+      log,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'subjects/import-real-subjects', activeUserName);
   }
 }
 

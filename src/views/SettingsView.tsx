@@ -5,6 +5,7 @@ import {
   History,
   Lock,
   LockOpen,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -52,6 +53,7 @@ export function SettingsView({
   const [savingSettings, setSavingSettings] = useState(false);
 
   const [accOpen, setAccOpen] = useState(false);
+  const [editingAcc, setEditingAcc] = useState<Account | null>(null);
   const [accUser, setAccUser] = useState('');
   const [accPass, setAccPass] = useState('');
   const [accName, setAccName] = useState('');
@@ -134,33 +136,81 @@ export function SettingsView({
     e.target.value = '';
   }
 
+  function openCreateAccountModal() {
+    if (!isAdmin) return;
+    setEditingAcc(null);
+    setAccName('');
+    setAccUser('');
+    setAccPass('');
+    setAccRole('ustaz');
+    setAccLinkedId('');
+    setAccOpen(true);
+  }
+
+  function openEditAccountModal(acc: Account) {
+    if (!isAdmin) return;
+    setEditingAcc(acc);
+    setAccName(acc.name);
+    setAccUser(acc.username);
+    setAccPass('');
+    setAccRole(acc.role);
+    setAccLinkedId(acc.linkedId || '');
+    setAccOpen(true);
+  }
+
+  function closeAccountModal() {
+    setAccOpen(false);
+    setEditingAcc(null);
+    setAccPass('');
+  }
+
   async function handleSaveAccount(e: React.FormEvent) {
     e.preventDefault();
-    const cleanUser = accUser.trim().toLowerCase();
-    if (!cleanUser || !accPass || !accName.trim()) return;
-    if (cleanUser === 'admin' || accRole === 'admin') {
-      onToast('Akun Administrator hanya dapat masuk melalui Google resmi.', 'error');
+    if (!isAdmin) {
+      onToast('Hanya Administrator yang dapat mengelola akun.', 'error');
       return;
     }
-    const exists = db.accounts.some((a) => a.username.toLowerCase() === cleanUser);
+    const cleanUser = accUser.trim().toLowerCase();
+    const cleanName = accName.trim();
+    const isEditingAdmin = editingAcc?.role === 'admin';
+    const nextRole: UserRole = isEditingAdmin ? 'admin' : accRole;
+    if (!cleanUser || !cleanName) return;
+    if ((!editingAcc || !editingAcc.passwordHash) && !accPass) {
+      onToast('Kata sandi wajib diisi.', 'error');
+      return;
+    }
+    if (accPass && accPass.length < 4) {
+      onToast('Kata sandi minimal 4 karakter.', 'error');
+      return;
+    }
+    if (!isEditingAdmin && (cleanUser === 'admin' || nextRole === 'admin')) {
+      onToast('Peran dan username Administrator tidak dapat dibuat untuk akun lain.', 'error');
+      return;
+    }
+    const exists = db.accounts.some(
+      (a) => a.id !== editingAcc?.id && a.username.toLowerCase() === cleanUser
+    );
     if (exists) {
       onToast('Username sudah digunakan.', 'error');
       return;
     }
     setSavingAcc(true);
     try {
-      const passwordHash = await hashPassword(accPass);
+      const passwordHash = accPass
+        ? await hashPassword(accPass)
+        : editingAcc!.passwordHash;
       await onSaveAccount(
         {
-          id: makeId('u'),
+          id: editingAcc ? editingAcc.id : makeId('u'),
           username: cleanUser,
           passwordHash,
-          name: accName.trim(),
-          role: accRole,
-          linkedId: accLinkedId,
+          name: cleanName,
+          role: nextRole,
+          linkedId: nextRole === 'kepala' || nextRole === 'admin' ? '' : accLinkedId,
         },
-        true
+        !editingAcc
       );
+      setEditingAcc(null);
       setAccUser('');
       setAccPass('');
       setAccName('');
@@ -294,7 +344,7 @@ export function SettingsView({
           {isAdmin && (
             <button
               type="button"
-              onClick={() => setAccOpen(true)}
+              onClick={openCreateAccountModal}
               className="inline-flex items-center gap-1 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46]"
             >
               <Plus className="h-3.5 w-3.5" />
@@ -321,18 +371,33 @@ export function SettingsView({
                   <td className="px-3 py-2.5 text-slate-600">{getRoleLabel(a.role)}</td>
                   {isAdmin && (
                     <td className="px-3 py-2.5 text-right">
-                      {a.role === 'admin' ? (
-                        <span className="text-[11px] font-medium text-emerald-700">Google Admin</span>
-                      ) : a.id !== currentUser.id ? (
+                      <div className="inline-flex items-center justify-end gap-1">
+                        {a.role === 'admin' && (
+                          <span className="mr-1 text-[11px] font-medium text-emerald-700">
+                            Google &amp; Sandi
+                          </span>
+                        )}
                         <button
                           type="button"
-                          onClick={() => onDeleteAccount(a)}
-                          aria-label={`Hapus akun ${a.username}`}
-                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                          onClick={() => openEditAccountModal(a)}
+                          aria-label={`Edit akun ${a.username}`}
+                          title={a.role === 'admin' ? 'Edit akun & kata sandi admin' : 'Edit akun'}
+                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-emerald-50 hover:text-[#064e3b]"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Pencil className="h-4 w-4" />
                         </button>
-                      ) : null}
+                        {a.role !== 'admin' && a.id !== currentUser.id && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteAccount(a)}
+                            aria-label={`Hapus akun ${a.username}`}
+                            title="Hapus akun"
+                            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -366,7 +431,12 @@ export function SettingsView({
         </div>
       </div>
 
-      <Modal open={accOpen} title="Tambah Akun Pengguna Baru" onClose={() => setAccOpen(false)} maxWidthClass="max-w-md">
+      <Modal
+        open={isAdmin && accOpen}
+        title={editingAcc ? 'Edit Akun Pengguna' : 'Tambah Akun Pengguna Baru'}
+        onClose={closeAccountModal}
+        maxWidthClass="max-w-md"
+      >
         <form onSubmit={handleSaveAccount} className="space-y-3.5 text-sm">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Nama Lengkap</label>
@@ -378,21 +448,46 @@ export function SettingsView({
               <input required minLength={2} maxLength={50} value={accUser} onChange={(e) => setAccUser(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono outline-none focus:border-[#064e3b]" />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Kata Sandi</label>
-              <input required type="password" minLength={4} value={accPass} onChange={(e) => setAccPass(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
+                {editingAcc ? 'Kata Sandi Baru (opsional)' : 'Kata Sandi'}
+              </label>
+              <input
+                required={!editingAcc || !editingAcc.passwordHash}
+                type="password"
+                minLength={4}
+                placeholder={editingAcc?.passwordHash ? 'Kosongkan jika tetap' : ''}
+                value={accPass}
+                onChange={(e) => setAccPass(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]"
+              />
             </div>
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Peran</label>
-            <select value={accRole} onChange={(e) => { setAccRole(e.target.value as UserRole); setAccLinkedId(''); }} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]">
-              <option value="kepala">Kepala Pondok</option>
-              <option value="ustaz">Ustaz / Ustazah</option>
-              <option value="wali">Wali Kelas</option>
-              <option value="santri">Santri / Wali</option>
-            </select>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Akses Administrator hanya tersedia melalui login Google resmi.
-            </p>
+            {editingAcc?.role === 'admin' ? (
+              <>
+                <input
+                  disabled
+                  value="Administrator Sistem"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700"
+                />
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Akun Administrator dapat masuk menggunakan username/kata sandi maupun akun Google resmi.
+                </p>
+              </>
+            ) : (
+              <>
+                <select value={accRole} onChange={(e) => { setAccRole(e.target.value as UserRole); setAccLinkedId(''); }} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]">
+                  <option value="kepala">Kepala Pondok</option>
+                  <option value="ustaz">Ustaz / Ustazah</option>
+                  <option value="wali">Wali Kelas</option>
+                  <option value="santri">Santri / Wali</option>
+                </select>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Peran Administrator hanya dikelola melalui akun admin utama.
+                </p>
+              </>
+            )}
           </div>
           {accRole === 'santri' && (
             <div>
@@ -417,11 +512,11 @@ export function SettingsView({
             </div>
           )}
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setAccOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">
+            <button type="button" onClick={closeAccountModal} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">
               Batal
             </button>
             <button type="submit" disabled={savingAcc} className="rounded-lg bg-[#064e3b] px-4 py-2 text-sm font-semibold text-white">
-              {savingAcc ? 'Menyimpan...' : 'Buat Akun'}
+              {savingAcc ? 'Menyimpan...' : editingAcc ? 'Simpan Perubahan' : 'Buat Akun'}
             </button>
           </div>
         </form>

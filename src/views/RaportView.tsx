@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pencil, Printer } from 'lucide-react';
+import { Pencil, Printer, Search, X } from 'lucide-react';
 import { Account, DatabaseSnapshot, WaliNote } from '../lib/types';
 import { calcFinalScore, getPredicate, sanitizeId } from '../lib/helpers';
 import { Modal } from '../components/Modal';
@@ -14,10 +14,26 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
   const [selectedId, setSelectedId] = useState(
     currentUser.role === 'santri' ? currentUser.linkedId : db.students[0]?.id || ''
   );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteText, setNoteText] = useState('');
   const [decisionText, setDecisionText] = useState('');
   const [savingNote, setSavingNote] = useState(false);
+
+  const classMap = useMemo(() => {
+    const map = new Map<string, string>();
+    db.classes.forEach((c) => map.set(c.id, c.name));
+    return map;
+  }, [db.classes]);
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return db.students;
+    return db.students.filter(
+      (s) => s.name.toLowerCase().includes(q) || s.nis.toLowerCase().includes(q)
+    );
+  }, [db.students, searchQuery]);
 
   const isSantri = currentUser.role === 'santri';
   const studentId = isSantri
@@ -109,23 +125,103 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
   return (
     <div className="space-y-4">
       <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-1 flex-wrap items-center gap-2.5 min-w-0">
           {currentUser.role !== 'santri' ? (
             <>
-              <label className="text-xs font-semibold text-slate-600">Pilih Santri:</label>
+              <div className="relative min-w-[210px] flex-1 max-w-xs">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onFocus={() => setSearchOpen(true)}
+                  onBlur={() => window.setTimeout(() => setSearchOpen(false), 150)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setSearchQuery(nextVal);
+                    setSearchOpen(true);
+                    const q = nextVal.trim().toLowerCase();
+                    if (q) {
+                      const matches = db.students.filter(
+                        (s) => s.name.toLowerCase().includes(q) || s.nis.toLowerCase().includes(q)
+                      );
+                      const exactNis = matches.find((s) => s.nis.toLowerCase() === q);
+                      if (exactNis) {
+                        setSelectedId(exactNis.id);
+                      } else if (matches.length === 1) {
+                        setSelectedId(matches[0].id);
+                      }
+                    }
+                  }}
+                  placeholder="Cari nama atau NIS..."
+                  aria-label="Cari santri berdasarkan nama atau NIS"
+                  className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-8 text-sm outline-none transition focus:border-[#064e3b] focus:ring-2 focus:ring-[#064e3b]/15"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    aria-label="Hapus pencarian"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSearchOpen(false);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                {searchOpen && searchQuery.trim() !== '' && (
+                  <div className="absolute left-0 right-0 top-full z-30 mt-1.5 max-h-60 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                    {filteredStudents.length === 0 ? (
+                      <div className="px-3 py-2.5 text-xs text-slate-500">
+                        Santri dengan nama/NIS tersebut tidak ditemukan.
+                      </div>
+                    ) : (
+                      filteredStudents.slice(0, 30).map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setSelectedId(st.id);
+                            setSearchQuery('');
+                            setSearchOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition hover:bg-emerald-50 ${
+                            st.id === student.id ? 'bg-emerald-50/80 font-semibold text-emerald-950' : 'text-slate-700'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold">{st.name}</div>
+                            <div className="font-mono text-[11px] text-slate-400">NIS {st.nis}</div>
+                          </div>
+                          <span className="shrink-0 text-[11px] font-medium text-emerald-800">
+                            {classMap.get(st.classId) || '-'}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
               <select
                 value={student.id}
                 onChange={(e) => setSelectedId(e.target.value)}
-                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold outline-none focus:border-[#064e3b]"
+                aria-label="Pilih santri"
+                className="max-w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold outline-none focus:border-[#064e3b]"
               >
-                {db.students.map((st) => {
-                  const cname = db.classes.find((c) => c.id === st.classId)?.name || '-';
-                  return (
+                {filteredStudents.length === 0 ? (
+                  <option value={student.id}>
+                    {student.name} · {student.nis} ({classMap.get(student.classId) || '-'})
+                  </option>
+                ) : (
+                  filteredStudents.map((st) => (
                     <option key={st.id} value={st.id}>
-                      {st.name} ({cname})
+                      {st.name} · {st.nis} ({classMap.get(st.classId) || '-'})
                     </option>
-                  );
-                })}
+                  ))
+                )}
               </select>
             </>
           ) : (
