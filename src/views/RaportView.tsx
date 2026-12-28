@@ -91,14 +91,15 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
     alpa: 0,
   };
 
+  const isGenap = sem === 'Genap';
   const waliNote = db.waliNotes.find((w) => w.id === sanitizeId(`${student.id}_${sem}`)) || {
     note: 'Pertahankan semangat belajar dan tingkatkan kedisiplinan ibadah di pondok pesantren.',
-    decision: 'Lanjut ke Semester Berikutnya / Naik Kelas',
+    decision: isGenap ? 'Naik Kelas' : '',
   };
 
   function openNoteModal() {
     setNoteText(waliNote.note);
-    setDecisionText(waliNote.decision);
+    setDecisionText(isGenap ? waliNote.decision || 'Naik Kelas' : waliNote.decision);
     setNoteOpen(true);
   }
 
@@ -113,7 +114,7 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
           studentId: student.id,
           semester: sem,
           note: noteText.trim(),
-          decision: decisionText.trim(),
+          decision: isGenap ? decisionText.trim() : waliNote.decision || '',
         },
         student.name
       );
@@ -585,35 +586,51 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
           </div>
         </div>
 
-        {/* Keputusan & Tanggal Bilingual */}
-        <div className="mb-7 grid grid-cols-12 border border-black text-[11px] text-black">
-          <div className="col-span-8 border-r border-black px-3 py-2.5 leading-relaxed">
-            <p className="font-bold">Keputusan:</p>
-            <p>Berdasarkan pertimbangan dan ketentuan hasil belajar, peserta didik dinyatakan:</p>
-            {isNaik ? (
-              <p className="font-medium">
-                <strong>Naik Kelas</strong> / <span className="line-through">Tinggal Kelas</span> dan siap mengikuti tahapan pembelajaran selanjutnya.
-              </p>
-            ) : isTinggal ? (
-              <p className="font-medium">
-                <span className="line-through">Naik Kelas</span> / <strong>Tinggal Kelas</strong> untuk mengulang dan memperbaiki hasil belajar pada semester berikutnya.
-              </p>
-            ) : (
-              <p className="font-bold">{waliNote.decision}</p>
-            )}
-          </div>
-          <div className="col-span-4 flex flex-col text-center">
-            <div className="flex flex-1 items-center justify-center border-b border-black px-2 py-2 font-medium">
-              {dateIdStr}
+        {/* Keputusan (khusus Semester Genap) & Tanggal Bilingual */}
+        {isGenap ? (
+          <div className="mb-7 grid grid-cols-12 border border-black text-[11px] text-black">
+            <div className="col-span-8 border-r border-black px-3 py-2.5 leading-relaxed">
+              <p className="font-bold">Keputusan:</p>
+              <p>Berdasarkan pertimbangan dan ketentuan hasil belajar, peserta didik dinyatakan:</p>
+              {isNaik ? (
+                <p className="font-medium">
+                  <strong>Naik Kelas</strong> / <span className="line-through">Tinggal Kelas</span> dan siap mengikuti tahapan pembelajaran selanjutnya.
+                </p>
+              ) : isTinggal ? (
+                <p className="font-medium">
+                  <span className="line-through">Naik Kelas</span> / <strong>Tinggal Kelas</strong> untuk mengulang dan memperbaiki hasil belajar pada semester berikutnya.
+                </p>
+              ) : (
+                <p className="font-bold">{waliNote.decision}</p>
+              )}
             </div>
-            <div
-              dir="rtl"
-              className="flex flex-1 items-center justify-center px-2 py-2 font-arabic text-[14px] font-bold"
-            >
-              {dateArStr}
+            <div className="col-span-4 flex flex-col text-center">
+              <div className="flex flex-1 items-center justify-center border-b border-black px-2 py-2 font-medium">
+                {dateIdStr}
+              </div>
+              <div
+                dir="rtl"
+                className="flex flex-1 items-center justify-center px-2 py-2 font-arabic text-[14px] font-bold"
+              >
+                {dateArStr}
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="mb-7 flex justify-end text-[11px] text-black">
+            <div className="w-1/3 border border-black text-center">
+              <div className="flex items-center justify-center border-b border-black px-2 py-1.5 font-medium">
+                {dateIdStr}
+              </div>
+              <div
+                dir="rtl"
+                className="flex items-center justify-center px-2 py-1.5 font-arabic text-[14px] font-bold"
+              >
+                {dateArStr}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Tanda Tangan */}
         <div className="grid grid-cols-3 gap-4 pt-1 text-center text-[11.5px] text-black">
@@ -637,16 +654,23 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
         </div>
       </div>
 
-      <Modal open={noteOpen} title="Catatan Wali Kelas & Keputusan" onClose={() => setNoteOpen(false)} maxWidthClass="max-w-lg">
+      <Modal
+        open={noteOpen}
+        title={isGenap ? 'Catatan Wali Kelas & Keputusan' : 'Catatan Wali Kelas'}
+        onClose={() => setNoteOpen(false)}
+        maxWidthClass="max-w-lg"
+      >
         <form onSubmit={handleSaveNote} className="space-y-4 text-sm">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Catatan Wali Kelas</label>
             <textarea rows={4} maxLength={1000} value={noteText} onChange={(e) => setNoteText(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Keputusan Kenaikan Kelas</label>
-            <input maxLength={200} value={decisionText} onChange={(e) => setDecisionText(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
-          </div>
+          {isGenap && (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Keputusan Kenaikan Kelas</label>
+              <input maxLength={200} value={decisionText} onChange={(e) => setDecisionText(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setNoteOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">
               Batal
