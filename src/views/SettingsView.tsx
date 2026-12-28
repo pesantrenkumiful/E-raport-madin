@@ -505,10 +505,20 @@ export function SettingsView({
               <label className="mb-1 block text-xs font-semibold text-slate-700">Tautkan ke Pengajar</label>
               <select value={accLinkedId} onChange={(e) => setAccLinkedId(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]">
                 <option value="">Pilih pengajar...</option>
-                {db.teachers.map((t) => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
+                {db.teachers.map((t) => {
+                  const waliCls = db.classes.find((c) => c.waliId === t.id);
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {t.name}{waliCls ? ` (Wali: ${waliCls.name})` : ''}
+                    </option>
+                  );
+                })}
               </select>
+              {accRole === 'wali' && (
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Akun Wali Kelas otomatis hanya mengakses 1 kelas yang ditugaskan kepada pengajar tersebut.
+                </p>
+              )}
             </div>
           )}
           <div className="flex justify-end gap-2 pt-2">

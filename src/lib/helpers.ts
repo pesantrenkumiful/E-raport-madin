@@ -93,6 +93,26 @@ export function getRoleLabel(role: string): string {
   return map[role] || role;
 }
 
+export function getWaliClass(
+  user: { role: string; linkedId?: string; name?: string },
+  classes: { id: string; name: string; level: string; waliId: string }[],
+  teachers: { id: string; name: string }[]
+) {
+  if (user.role !== 'wali') return null;
+  if (user.linkedId) {
+    const byId = classes.find((c) => c.waliId === user.linkedId);
+    if (byId) return byId;
+  }
+  const cleanName = (user.name || '').trim().toLowerCase();
+  if (cleanName) {
+    const teacher = teachers.find((t) => t.name.trim().toLowerCase() === cleanName);
+    if (teacher) {
+      return classes.find((c) => c.waliId === teacher.id) || null;
+    }
+  }
+  return null;
+}
+
 export function getInitials(name: string): string {
   return (
     (name || 'S')

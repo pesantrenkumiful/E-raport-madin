@@ -1,17 +1,27 @@
 import React, { useMemo, useState } from 'react';
 import { Lock, Pencil } from 'lucide-react';
-import { DatabaseSnapshot, Grade, Student, Subject } from '../lib/types';
-import { autoDesc, calcFinalScore, getPredicate, sanitizeId } from '../lib/helpers';
+import { Account, DatabaseSnapshot, Grade, Student, Subject } from '../lib/types';
+import { autoDesc, calcFinalScore, getPredicate, getWaliClass, sanitizeId } from '../lib/helpers';
 import { getSubjectsForClass } from '../lib/realSantriData';
 import { Modal } from '../components/Modal';
 
 interface GradesViewProps {
   db: DatabaseSnapshot;
+  currentUser: Account;
   onSaveGrade: (grade: Grade, studentName: string, subjectName: string, finalScore: number) => Promise<void>;
 }
 
-export function GradesView({ db, onSaveGrade }: GradesViewProps) {
-  const [selectedClass, setSelectedClass] = useState(db.classes[0]?.id || '');
+export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
+  const isWali = currentUser.role === 'wali';
+  const waliClass = useMemo(
+    () => getWaliClass(currentUser, db.classes, db.teachers),
+    [currentUser, db.classes, db.teachers]
+  );
+  const availableClasses = useMemo(
+    () => (isWali ? (waliClass ? [waliClass] : []) : db.classes),
+    [isWali, waliClass, db.classes]
+  );
+  const [selectedClass, setSelectedClass] = useState(availableClasses[0]?.id || '');
   const [selectedSubject, setSelectedSubject] = useState(db.subjects[0]?.id || '');
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [saving, setSaving] = useState(false);
@@ -25,12 +35,12 @@ export function GradesView({ db, onSaveGrade }: GradesViewProps) {
 
   const sem = db.settings.semester;
   const locked = db.settings.raportLocked;
-  const activeClassId = db.classes.some((c) => c.id === selectedClass)
+  const activeClassId = availableClasses.some((c) => c.id === selectedClass)
     ? selectedClass
-    : db.classes[0]?.id || '';
+    : availableClasses[0]?.id || '';
   const activeClass = useMemo(
-    () => db.classes.find((c) => c.id === activeClassId),
-    [db.classes, activeClassId]
+    () => availableClasses.find((c) => c.id === activeClassId),
+    [availableClasses, activeClassId]
   );
   const classSubjects = useMemo(
     () => getSubjectsForClass(activeClass, db.subjects),
@@ -99,23 +109,37 @@ export function GradesView({ db, onSaveGrade }: GradesViewProps) {
     }
   }
 
+  if (isWali && !waliClass) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+        Akun Wali Kelas Anda belum ditugaskan ke kelas mana pun. Hubungi Administrator pondok.
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5">
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="flex flex-wrap gap-3">
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">Kelas</label>
-            <select
-              value={activeClassId}
-              onChange={(e) => setSelectedClass(e.target.value)}
-              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#064e3b]"
-            >
-              {db.classes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            {isWali && waliClass ? (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-900">
+                {waliClass.name}
+              </div>
+            ) : (
+              <select
+                value={activeClassId}
+                onChange={(e) => setSelectedClass(e.target.value)}
+                className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#064e3b]"
+              >
+                {availableClasses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-600">

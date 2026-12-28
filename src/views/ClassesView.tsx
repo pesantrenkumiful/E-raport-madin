@@ -43,6 +43,7 @@ export function ClassesView({
   const [clName, setClName] = useState('');
   const [clLevel, setClLevel] = useState('');
   const [clWaliId, setClWaliId] = useState('');
+  const [waliError, setWaliError] = useState('');
 
   const [tcNip, setTcNip] = useState('');
   const [tcName, setTcName] = useState('');
@@ -108,6 +109,7 @@ export function ClassesView({
     setEditingClass(null);
     setEditingTeacher(null);
     setEditingSubject(null);
+    setWaliError('');
   }
 
   function openClassModal(cls?: ClassRoom) {
@@ -115,7 +117,8 @@ export function ClassesView({
     setEditingClass(cls || null);
     setClName(cls ? cls.name : '');
     setClLevel(cls ? cls.level : '');
-    setClWaliId(cls ? cls.waliId || '' : db.teachers[0]?.id || '');
+    setClWaliId(cls ? cls.waliId || '' : '');
+    setWaliError('');
     setModalType('class');
   }
 
@@ -140,6 +143,17 @@ export function ClassesView({
   async function handleSaveClass(e: React.FormEvent) {
     e.preventDefault();
     if (!isAdmin) return;
+    setWaliError('');
+    if (clWaliId) {
+      const conflict = db.classes.find(
+        (c) => c.id !== editingClass?.id && c.waliId === clWaliId
+      );
+      if (conflict) {
+        const tName = teacherMap.get(clWaliId) || 'Pengajar ini';
+        setWaliError(`${tName} sudah menjadi Wali Kelas ${conflict.name}. Satu wali kelas hanya memegang 1 kelas.`);
+        return;
+      }
+    }
     setSaving(true);
     try {
       await onSaveClass(
@@ -463,15 +477,30 @@ export function ClassesView({
             <input required maxLength={60} placeholder="Ula / Wustho / Ulya" value={clLevel} onChange={(e) => setClLevel(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3 py-2 outline-none focus:border-[#064e3b]" />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Wali Kelas</label>
-            <select value={clWaliId} onChange={(e) => setClWaliId(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]">
+            <label className="mb-1 block text-xs font-semibold text-slate-700">Wali Kelas (1 guru = 1 kelas)</label>
+            <select
+              value={clWaliId}
+              onChange={(e) => {
+                setClWaliId(e.target.value);
+                setWaliError('');
+              }}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]"
+            >
               <option value="">— Belum dipilih —</option>
-              {db.teachers.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
+              {db.teachers.map((t) => {
+                const otherCls = db.classes.find(
+                  (c) => c.id !== editingClass?.id && c.waliId === t.id
+                );
+                return (
+                  <option key={t.id} value={t.id} disabled={Boolean(otherCls)}>
+                    {t.name}{otherCls ? ` (sudah wali ${otherCls.name})` : ''}
+                  </option>
+                );
+              })}
             </select>
+            {waliError && (
+              <p className="mt-1.5 text-xs font-medium text-red-600">{waliError}</p>
+            )}
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={closeModal} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">

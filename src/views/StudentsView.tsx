@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Database, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Account, DatabaseSnapshot, Gender, Student, StudentStatus } from '../lib/types';
-import { compressImageFile, getInitials, makeId } from '../lib/helpers';
+import { compressImageFile, getInitials, getWaliClass, makeId } from '../lib/helpers';
 import { Modal } from '../components/Modal';
 
 interface StudentsViewProps {
@@ -47,14 +47,35 @@ export function StudentsView({
     return map;
   }, [db.classes]);
 
+  const isWali = currentUser.role === 'wali';
+  const waliClass = useMemo(
+    () => getWaliClass(currentUser, db.classes, db.teachers),
+    [currentUser, db.classes, db.teachers]
+  );
+
+  const scopedClasses = useMemo(
+    () => (isWali ? (waliClass ? [waliClass] : []) : db.classes),
+    [isWali, waliClass, db.classes]
+  );
+
+  const scopedStudents = useMemo(
+    () =>
+      isWali
+        ? waliClass
+          ? db.students.filter((s) => s.classId === waliClass.id)
+          : []
+        : db.students,
+    [isWali, waliClass, db.students]
+  );
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return db.students.filter((s) => {
-      const matchClass = !classFilter || s.classId === classFilter;
+    return scopedStudents.filter((s) => {
+      const matchClass = isWali ? true : !classFilter || s.classId === classFilter;
       const matchSearch = !q || s.name.toLowerCase().includes(q) || s.nis.toLowerCase().includes(q);
       return matchClass && matchSearch;
     });
-  }, [db.students, search, classFilter]);
+  }, [scopedStudents, isWali, search, classFilter]);
 
   function openForm(student?: Student) {
     if (student) {
@@ -139,7 +160,7 @@ export function StudentsView({
   }
 
   function handleExportExcel() {
-    const rows = db.students.map((s) => ({
+    const rows = scopedStudents.map((s) => ({
       NIS: s.nis,
       Nama: s.name,
       'Tempat Lahir': s.birthPlace,
@@ -155,6 +176,14 @@ export function StudentsView({
     XLSX.utils.book_append_sheet(wb, ws, 'Data Santri');
     XLSX.writeFile(wb, 'Data_Santri_PPMU_Kalisat.xlsx');
     onToast('Berhasil mengekspor file Excel (.xlsx)');
+  }
+
+  if (isWali && !waliClass) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+        Akun Wali Kelas Anda belum ditugaskan ke kelas mana pun. Hubungi Administrator pondok.
+      </div>
+    );
   }
 
   return (
@@ -193,18 +222,24 @@ export function StudentsView({
               className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-[#064e3b]"
             />
           </div>
-          <select
-            value={classFilter}
-            onChange={(e) => setClassFilter(e.target.value)}
-            className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#064e3b]"
-          >
-            <option value="">Semua Kelas</option>
-            {db.classes.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
+          {isWali && waliClass ? (
+            <div className="flex items-center rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm font-semibold text-emerald-900">
+              Kelas: {waliClass.name}
+            </div>
+          ) : (
+            <select
+              value={classFilter}
+              onChange={(e) => setClassFilter(e.target.value)}
+              className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#064e3b]"
+            >
+              <option value="">Semua Kelas</option>
+              {scopedClasses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-2">

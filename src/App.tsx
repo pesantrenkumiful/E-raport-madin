@@ -989,8 +989,8 @@ function ERaportApp() {
               onImportRealSubjects={handleImportRealSubjects}
             />
           )}
-          {safeView === 'grades' && <GradesView db={db} onSaveGrade={handleSaveGrade} />}
-          {safeView === 'akhlak' && <AkhlakView db={db} onSaveAkhlak={handleSaveAkhlak} />}
+          {safeView === 'grades' && <GradesView db={db} currentUser={currentUser} onSaveGrade={handleSaveGrade} />}
+          {safeView === 'akhlak' && <AkhlakView db={db} currentUser={currentUser} onSaveAkhlak={handleSaveAkhlak} />}
           {safeView === 'attendance' && (
             <AttendanceView
               db={db}

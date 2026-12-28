@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, Printer, Search, X } from 'lucide-react';
 import { Account, DatabaseSnapshot, WaliNote } from '../lib/types';
-import { calcFinalScore, sanitizeId } from '../lib/helpers';
+import { calcFinalScore, getWaliClass, sanitizeId } from '../lib/helpers';
 import { getSubjectsForClass } from '../lib/realSantriData';
 import {
   avgAkhlakGrade,
@@ -21,8 +21,27 @@ interface RaportViewProps {
 }
 
 export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps) {
+  const isSantri = currentUser.role === 'santri';
+  const isWali = currentUser.role === 'wali';
+  const waliClass = useMemo(
+    () => getWaliClass(currentUser, db.classes, db.teachers),
+    [currentUser, db.classes, db.teachers]
+  );
+
+  const availableStudents = useMemo(
+    () =>
+      isSantri
+        ? db.students.filter((s) => s.id === currentUser.linkedId)
+        : isWali
+          ? waliClass
+            ? db.students.filter((s) => s.classId === waliClass.id)
+            : []
+          : db.students,
+    [isSantri, isWali, waliClass, currentUser.linkedId, db.students]
+  );
+
   const [selectedId, setSelectedId] = useState(
-    currentUser.role === 'santri' ? currentUser.linkedId : db.students[0]?.id || ''
+    isSantri ? currentUser.linkedId : availableStudents[0]?.id || ''
   );
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -39,21 +58,20 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return db.students;
-    return db.students.filter(
+    if (!q) return availableStudents;
+    return availableStudents.filter(
       (s) => s.name.toLowerCase().includes(q) || s.nis.toLowerCase().includes(q)
     );
-  }, [db.students, searchQuery]);
+  }, [availableStudents, searchQuery]);
 
-  const isSantri = currentUser.role === 'santri';
   const studentId = isSantri
     ? currentUser.linkedId
-    : db.students.some((s) => s.id === selectedId)
+    : availableStudents.some((s) => s.id === selectedId)
       ? selectedId
-      : db.students[0]?.id || '';
+      : availableStudents[0]?.id || '';
   const student = isSantri
-    ? db.students.find((s) => s.id === studentId)
-    : db.students.find((s) => s.id === studentId) || db.students[0];
+    ? availableStudents.find((s) => s.id === studentId)
+    : availableStudents.find((s) => s.id === studentId) || availableStudents[0];
   const cls = db.classes.find((c) => c.id === student?.classId);
   const waliName = db.teachers.find((t) => t.id === cls?.waliId)?.name || '-';
   const sem = db.settings.semester;
@@ -70,7 +88,11 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
       <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
         {isSantri
           ? 'Akun santri ini belum ditautkan ke data santri. Hubungi Administrator pondok.'
-          : 'Belum ada data santri untuk dicetak.'}
+          : isWali && !waliClass
+            ? 'Akun Wali Kelas Anda belum ditugaskan ke kelas mana pun. Hubungi Administrator pondok.'
+            : isWali && waliClass
+              ? `Belum ada santri di kelas ${waliClass.name}.`
+              : 'Belum ada data santri untuk dicetak.'}
       </div>
     );
   }
@@ -212,7 +234,7 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
                     setSearchOpen(true);
                     const q = nextVal.trim().toLowerCase();
                     if (q) {
-                      const matches = db.students.filter(
+                      const matches = availableStudents.filter(
                         (s) => s.name.toLowerCase().includes(q) || s.nis.toLowerCase().includes(q)
                       );
                       const exactNis = matches.find((s) => s.nis.toLowerCase() === q);

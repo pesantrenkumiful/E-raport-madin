@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Lock } from 'lucide-react';
-import { Akhlak, AkhlakGrade, DatabaseSnapshot, Student } from '../lib/types';
-import { sanitizeId } from '../lib/helpers';
+import { Account, Akhlak, AkhlakGrade, DatabaseSnapshot, Student } from '../lib/types';
+import { getWaliClass, sanitizeId } from '../lib/helpers';
 import { Modal } from '../components/Modal';
 
 interface AkhlakViewProps {
   db: DatabaseSnapshot;
+  currentUser: Account;
   onSaveAkhlak: (akhlak: Akhlak, studentName: string) => Promise<void>;
 }
 
@@ -26,7 +27,21 @@ function gradeTone(g: AkhlakGrade): string {
   return 'text-amber-800';
 }
 
-export function AkhlakView({ db, onSaveAkhlak }: AkhlakViewProps) {
+export function AkhlakView({ db, currentUser, onSaveAkhlak }: AkhlakViewProps) {
+  const isWali = currentUser.role === 'wali';
+  const waliClass = useMemo(
+    () => getWaliClass(currentUser, db.classes, db.teachers),
+    [currentUser, db.classes, db.teachers]
+  );
+  const visibleStudents = useMemo(
+    () =>
+      isWali
+        ? waliClass
+          ? db.students.filter((s) => s.classId === waliClass.id)
+          : []
+        : db.students,
+    [isWali, waliClass, db.students]
+  );
   const sem = db.settings.semester;
   const locked = db.settings.raportLocked;
   const [editing, setEditing] = useState<Student | null>(null);
@@ -98,11 +113,20 @@ export function AkhlakView({ db, onSaveAkhlak }: AkhlakViewProps) {
     }
   }
 
+  if (isWali && !waliClass) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+        Akun Wali Kelas Anda belum ditugaskan ke kelas mana pun. Hubungi Administrator pondok.
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-display text-sm font-bold text-slate-900">
           Penilaian Akhlak & Kedisiplinan Santri · Semester {sem}
+          {isWali && waliClass ? ` · Kelas ${waliClass.name}` : ''}
         </h3>
         {locked && (
           <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900">
@@ -126,7 +150,14 @@ export function AkhlakView({ db, onSaveAkhlak }: AkhlakViewProps) {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {db.students.map((s) => {
+            {visibleStudents.length === 0 ? (
+              <tr>
+                <td colSpan={FIELDS.length + 2} className="px-3 py-10 text-center text-sm text-slate-500">
+                  Belum ada santri di kelas ini.
+                </td>
+              </tr>
+            ) : (
+              visibleStudents.map((s) => {
               const a = akhlakMap.get(sanitizeId(`${s.id}_${sem}`));
               return (
                 <tr key={s.id} className="transition hover:bg-slate-50/70">
@@ -154,7 +185,8 @@ export function AkhlakView({ db, onSaveAkhlak }: AkhlakViewProps) {
                   </td>
                 </tr>
               );
-            })}
+            })
+            )}
           </tbody>
         </table>
       </div>

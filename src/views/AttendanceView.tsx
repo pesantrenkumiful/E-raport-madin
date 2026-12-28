@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Account, Attendance, DatabaseSnapshot, DisciplineRecord, RecordType, Student } from '../lib/types';
-import { makeId, sanitizeId } from '../lib/helpers';
+import { getWaliClass, makeId, sanitizeId } from '../lib/helpers';
 import { Modal } from '../components/Modal';
 
 interface AttendanceViewProps {
@@ -22,20 +22,38 @@ export function AttendanceView({
   const canEdit = currentUser.role !== 'santri';
   const sem = db.settings.semester;
 
+  const isWali = currentUser.role === 'wali';
+  const waliClass = useMemo(
+    () => getWaliClass(currentUser, db.classes, db.teachers),
+    [currentUser, db.classes, db.teachers]
+  );
+  const waliClassId = waliClass?.id || null;
+
   const visibleStudents = useMemo(
     () =>
       currentUser.role === 'santri'
         ? db.students.filter((s) => s.id === currentUser.linkedId)
-        : db.students,
-    [db.students, currentUser]
+        : isWali
+          ? waliClassId
+            ? db.students.filter((s) => s.classId === waliClassId)
+            : []
+          : db.students,
+    [db.students, currentUser, isWali, waliClassId]
+  );
+
+  const visibleStudentIds = useMemo(
+    () => new Set(visibleStudents.map((s) => s.id)),
+    [visibleStudents]
   );
 
   const visibleRecords = useMemo(
     () =>
       currentUser.role === 'santri'
         ? db.records.filter((r) => r.studentId === currentUser.linkedId)
-        : db.records,
-    [db.records, currentUser]
+        : isWali
+          ? db.records.filter((r) => visibleStudentIds.has(r.studentId))
+          : db.records,
+    [db.records, currentUser, isWali, visibleStudentIds]
   );
 
   const attMap = useMemo(() => {
@@ -96,7 +114,7 @@ export function AttendanceView({
   }
 
   function openRecordModal() {
-    setRcStudentId(db.students[0]?.id || '');
+    setRcStudentId(visibleStudents[0]?.id || '');
     setRcType('Prestasi');
     setRcPoints(10);
     setRcDesc('');
@@ -125,11 +143,20 @@ export function AttendanceView({
     }
   }
 
+  if (isWali && !waliClass) {
+    return (
+      <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
+        Akun Wali Kelas Anda belum ditugaskan ke kelas mana pun. Hubungi Administrator pondok.
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="rounded-2xl border border-slate-200 bg-white p-5">
         <h3 className="mb-4 font-display text-sm font-bold text-slate-900">
           Rekap Kehadiran · Semester {sem}
+          {isWali && waliClass ? ` · Kelas ${waliClass.name}` : ''}
         </h3>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -187,7 +214,7 @@ export function AttendanceView({
           {canEdit && (
             <button
               type="button"
-              disabled={db.students.length === 0}
+              disabled={visibleStudents.length === 0}
               onClick={openRecordModal}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#064e3b] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#065f46] disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -270,7 +297,7 @@ export function AttendanceView({
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Santri</label>
             <select value={rcStudentId} onChange={(e) => setRcStudentId(e.target.value)} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 outline-none focus:border-[#064e3b]">
-              {db.students.map((s) => (
+              {visibleStudents.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
                 </option>
