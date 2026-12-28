@@ -134,6 +134,7 @@ export type ViewId =
   | 'students'
   | 'classes'
   | 'grades'
+  | 'leger'
   | 'akhlak'
   | 'attendance'
   | 'raport'

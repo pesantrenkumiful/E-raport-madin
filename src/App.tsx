@@ -12,6 +12,7 @@ import {
   Printer,
   School,
   Settings,
+  Table2,
   Users,
 } from 'lucide-react';
 import {
@@ -71,6 +72,7 @@ import { DashboardView } from './views/DashboardView';
 import { StudentsView } from './views/StudentsView';
 import { ClassesView } from './views/ClassesView';
 import { GradesView } from './views/GradesView';
+import { LegerView } from './views/LegerView';
 import { AkhlakView } from './views/AkhlakView';
 import { AttendanceView } from './views/AttendanceView';
 import { RaportView } from './views/RaportView';
@@ -86,6 +88,7 @@ const NAV_ITEMS: {
   { id: 'students', label: 'Data Santri', icon: Users, roles: ['admin', 'kepala', 'wali'] },
   { id: 'classes', label: 'Kelas, Pengajar & Mapel', icon: School, roles: ['admin', 'kepala'] },
   { id: 'grades', label: 'Penilaian Akademik', icon: BookOpen, roles: ['admin', 'kepala', 'ustaz', 'wali'] },
+  { id: 'leger', label: 'Rekap Leger Nilai', icon: Table2, roles: ['admin', 'kepala', 'ustaz', 'wali'] },
   { id: 'akhlak', label: 'Akhlak & Kedisiplinan', icon: Heart, roles: ['admin', 'kepala', 'ustaz', 'wali'] },
   { id: 'attendance', label: 'Kehadiran & Poin', icon: ClipboardCheck, roles: ['admin', 'kepala', 'ustaz', 'wali', 'santri'] },
   { id: 'raport', label: 'Cetak E-Raport (PDF)', icon: Printer, roles: ['admin', 'kepala', 'ustaz', 'wali', 'santri'] },
@@ -990,6 +993,7 @@ function ERaportApp() {
             />
           )}
           {safeView === 'grades' && <GradesView db={db} currentUser={currentUser} onSaveGrade={handleSaveGrade} />}
+          {safeView === 'leger' && <LegerView db={db} currentUser={currentUser} onToast={addToast} />}
           {safeView === 'akhlak' && <AkhlakView db={db} currentUser={currentUser} onSaveAkhlak={handleSaveAkhlak} />}
           {safeView === 'attendance' && (
             <AttendanceView
