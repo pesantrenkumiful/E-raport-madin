@@ -88,10 +88,14 @@
   background: #94a3b8;
 }
 
+.font-arabic {
+  font-family: var(--font-arabic);
+}
+
 @media print {
   @page {
-    size: A4 portrait;
-    margin: 12mm;
+    size: 215mm 330mm;
+    margin: 10mm 12mm;
   }
 
   html, body {

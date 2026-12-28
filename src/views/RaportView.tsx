@@ -1,7 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, Printer, Search, X } from 'lucide-react';
 import { Account, DatabaseSnapshot, WaliNote } from '../lib/types';
-import { calcFinalScore, getPredicate, sanitizeId } from '../lib/helpers';
+import { calcFinalScore, sanitizeId } from '../lib/helpers';
+import {
+  avgAkhlakGrade,
+  formatArabicDate,
+  formatFormalDateId,
+  getArabicSubjectMeta,
+  terbilangAr,
+  terbilangId,
+  toArabicDigits,
+} from '../lib/raportHelpers';
 import { Modal } from '../components/Modal';
 
 interface RaportViewProps {
@@ -116,11 +125,74 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
     }
   }
 
-  const todayStr = new Date().toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
+  const today = new Date();
+  const dateIdStr = formatFormalDateId(today);
+  const dateArStr = formatArabicDate(today);
+
+  const classStudents = db.students.filter((s) => s.classId === student.classId);
+  const classStudentIds = new Set(classStudents.map((s) => s.id));
+
+  // Show subjects that have grades in this class & semester; fall back to all subjects if none graded yet
+  const gradedSubjectIds = new Set(
+    db.grades
+      .filter((g) => g.semester === sem && classStudentIds.has(g.studentId))
+      .map((g) => g.subjectId)
+  );
+  const visibleSubjects =
+    gradedSubjectIds.size > 0
+      ? db.subjects.filter((m) => gradedSubjectIds.has(m.id))
+      : db.subjects;
+
+  const subjectRows = visibleSubjects.map((m) => {
+    const g = gradeMap.get(sanitizeId(`${student.id}_${m.id}_${sem}`));
+    const score = g ? Math.round(calcFinalScore(g)) : null;
+    const meta = getArabicSubjectMeta(m.name);
+    return { subject: m, grade: g, score, meta };
   });
+
+  const scoredRows = subjectRows.filter((r) => r.score !== null);
+  const totalScore = scoredRows.reduce((sum, r) => sum + (r.score ?? 0), 0);
+  const avgScore = scoredRows.length > 0 ? Math.round(totalScore / scoredRows.length) : 0;
+
+  // Compute class ranking based on total rounded score in this semester
+  const rankPool = classStudents.map((st) => {
+    let sum = 0;
+    let count = 0;
+    visibleSubjects.forEach((m) => {
+      const g = gradeMap.get(sanitizeId(`${st.id}_${m.id}_${sem}`));
+      if (g) {
+        sum += Math.round(calcFinalScore(g));
+        count += 1;
+      }
+    });
+    return { id: st.id, sum, count };
+  });
+  const classTotalStudents = rankPool.length || 1;
+  const studentTotalEntry = rankPool.find((r) => r.id === student.id);
+  const hasAnyScore = (studentTotalEntry?.count ?? 0) > 0;
+  const rank = hasAnyScore
+    ? 1 + rankPool.filter((r) => r.sum > (studentTotalEntry?.sum ?? 0)).length
+    : null;
+
+  const adabGrade = avgAkhlakGrade([
+    akhlak.guru,
+    akhlak.ortu,
+    akhlak.jamaah,
+    akhlak.mengaji,
+    akhlak.sopan,
+  ]);
+  const disiplinGrade = avgAkhlakGrade([akhlak.tanggung, akhlak.aktif]);
+  const rapiGrade = avgAkhlakGrade([akhlak.rapi]);
+
+  const decisionLower = (waliNote.decision || '').toLowerCase();
+  const isTinggal = decisionLower.includes('tinggal');
+  const isNaik = !isTinggal && (decisionLower.includes('naik') || decisionLower.includes('lanjut'));
+
+  const waliDisplay = waliName !== '-' ? waliName : '................................';
+  const parentDisplay =
+    student.parentName && student.parentName.trim() !== '' && student.parentName.trim() !== '-'
+      ? student.parentName.trim()
+      : '................................';
 
   return (
     <div className="space-y-4">
@@ -246,28 +318,39 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#064e3b] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#065f46]"
           >
             <Printer className="h-4 w-4" />
-            Cetak / Simpan PDF (A4)
+            Cetak / Simpan PDF (F4)
           </button>
         </div>
       </div>
 
-      <div className="print-sheet mx-auto max-w-[210mm] rounded-xl border border-slate-200 bg-white p-8 text-slate-900 shadow-sm sm:p-10">
-        <div className="mb-5 flex items-center justify-between border-b-4 border-double border-emerald-900 pb-4">
-          <div className="flex h-16 w-16 shrink-0 items-center justify-center">
+      <div className="print-sheet mx-auto max-w-[215mm] rounded-xl border border-slate-200 bg-white px-7 py-7 font-serif text-black shadow-sm sm:px-10 sm:py-8">
+        {/* Kop Surat */}
+        <div className="mb-4 flex items-center justify-between gap-3 border-b-[3px] border-double border-black pb-2.5">
+          <div className="flex h-[74px] w-[74px] shrink-0 items-center justify-center sm:h-20 sm:w-20">
             <img
               src="/assets/aistudio/image_33228353.png"
               alt="Logo PP Miftahul Ulum Kalisat"
-              className="h-16 w-16 object-contain"
+              className="h-full w-full object-contain"
             />
           </div>
-          <div className="flex-1 px-4 text-center">
-            <p className="text-[11px] font-semibold tracking-widest text-emerald-900">YAYASAN PENDIDIKAN ISLAM</p>
-            <h1 className="font-display text-lg font-bold uppercase leading-tight text-emerald-950 sm:text-xl">
-              {db.settings.schoolName}
+          <div className="min-w-0 flex-1 text-center">
+            <p
+              dir="rtl"
+              className="font-arabic text-[22px] font-bold leading-snug text-black sm:text-[27px]"
+            >
+              مدرسة الدينية التكميلية مفتاح العلوم كاليسات
+            </p>
+            <p className="font-serif text-[15px] font-bold leading-tight text-black sm:text-[17px]">
+              Madrasah Diniyah Takmiliyah
+            </p>
+            <h1 className="font-serif text-[19px] font-extrabold uppercase leading-tight tracking-wide text-black sm:text-[24px]">
+              MIFTAHUL ULUM KALISAT
             </h1>
-            <p className="mt-0.5 text-[11px] text-slate-600">{db.settings.address}</p>
+            <p className="mt-1 border-t border-black pt-0.5 text-[10.5px] font-semibold text-black sm:text-[11px]">
+              {db.settings.address}
+            </p>
           </div>
-          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-full">
+          <div className="flex h-[74px] w-[74px] shrink-0 items-center justify-center overflow-hidden rounded-full sm:h-20 sm:w-20">
             <img
               src="/assets/aistudio/lulusan_2025_53d0aaae.png"
               alt="Logo Pondok Pesantren Miftahul Ulum"
@@ -276,116 +359,280 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
           </div>
         </div>
 
-        <div className="mb-5 text-center">
-          <h2 className="font-display text-sm font-bold uppercase tracking-wider underline">
-            Laporan Hasil Belajar Santri (E-Raport)
+        {/* Judul */}
+        <div className="mb-4 text-center">
+          <h2 className="font-serif text-[16px] font-extrabold uppercase tracking-wide text-black">
+            Laporan Hasil Semester
           </h2>
         </div>
 
-        <div className="mb-5 grid grid-cols-2 gap-x-6 gap-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
-          <div className="flex"><span className="w-28 font-semibold">Nama Santri</span><span>: {student.name}</span></div>
-          <div className="flex"><span className="w-28 font-semibold">Tahun Ajaran</span><span>: {db.settings.academicYear}</span></div>
-          <div className="flex"><span className="w-28 font-semibold">NIS</span><span className="font-mono">: {student.nis}</span></div>
-          <div className="flex"><span className="w-28 font-semibold">Semester</span><span>: {sem}</span></div>
-          <div className="flex"><span className="w-28 font-semibold">Kelas / Tingkat</span><span>: {cls?.name || '-'} ({cls?.level || '-'})</span></div>
-          <div className="flex"><span className="w-28 font-semibold">Status</span><span>: {student.status}</span></div>
-        </div>
-
-        <h3 className="mb-1.5 font-display text-xs font-bold uppercase text-emerald-950">
-          A. Capaian Nilai Akademik
-        </h3>
-        <table className="mb-5 w-full border-collapse border border-slate-400 text-[11px]">
-          <thead className="bg-[#064e3b] text-white">
-            <tr>
-              <th className="w-8 border border-slate-400 px-2 py-1.5 text-center">No</th>
-              <th className="border border-slate-400 px-2 py-1.5 text-left">Mata Pelajaran</th>
-              <th className="w-12 border border-slate-400 px-2 py-1.5 text-center">KKM</th>
-              <th className="w-14 border border-slate-400 px-2 py-1.5 text-center">Nilai</th>
-              <th className="w-16 border border-slate-400 px-2 py-1.5 text-center">Predikat</th>
-              <th className="border border-slate-400 px-2 py-1.5 text-left">Deskripsi Pencapaian</th>
-            </tr>
-          </thead>
-          <tbody>
-            {db.subjects.map((m, idx) => {
-              const g = gradeMap.get(sanitizeId(`${student.id}_${m.id}_${sem}`));
-              const akhir = g ? calcFinalScore(g) : 0;
-              const pr = g ? getPredicate(akhir).p : '-';
-              return (
-                <tr key={m.id}>
-                  <td className="border border-slate-400 px-2 py-1.5 text-center font-mono tabular-nums">{idx + 1}</td>
-                  <td className="border border-slate-400 px-2 py-1.5 font-medium">{m.name}</td>
-                  <td className="border border-slate-400 px-2 py-1.5 text-center font-mono tabular-nums">{m.kkm}</td>
-                  <td className="border border-slate-400 px-2 py-1.5 text-center font-mono font-bold tabular-nums">{g ? akhir : '-'}</td>
-                  <td className="border border-slate-400 px-2 py-1.5 text-center font-mono font-bold">{pr}</td>
-                  <td className="border border-slate-400 px-2 py-1.5">{g ? g.desc : 'Belum dinilai'}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-
-        <div className="mb-5 grid grid-cols-2 gap-4">
-          <div>
-            <h3 className="mb-1.5 font-display text-xs font-bold uppercase text-emerald-950">
-              B. Akhlak & Kedisiplinan
-            </h3>
-            <table className="w-full border-collapse border border-slate-400 text-[11px]">
-              <tbody>
-                <tr><td className="border border-slate-400 px-2 py-1">Akhlak kepada Guru</td><td className="w-12 border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.guru}</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Akhlak kepada Orang Tua</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.ortu}</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Kedisiplinan Berjamaah</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.jamaah}</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Kedisiplinan Mengaji</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.mengaji}</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Kerapian & Kebersihan</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.rapi}</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Kesopanan</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.sopan}</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Tanggung Jawab</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.tanggung}</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Keaktifan Kegiatan Pondok</td><td className="border border-slate-400 px-2 py-1 text-center font-bold">{akhlak.aktif}</td></tr>
-              </tbody>
-            </table>
+        {/* Identitas Santri */}
+        <div className="mb-4 grid grid-cols-12 gap-x-4 text-[12px] leading-snug text-black">
+          <div className="col-span-7 space-y-0.5">
+            <div className="flex">
+              <span className="w-28 shrink-0 font-bold">NIS</span>
+              <span className="font-bold">: {student.nis}</span>
+            </div>
+            <div className="flex">
+              <span className="w-28 shrink-0 font-bold">Nama Siswa</span>
+              <span className="font-bold">: {student.name}</span>
+            </div>
+            <div className="flex">
+              <span className="w-28 shrink-0 font-bold">Kelas</span>
+              <span className="font-bold">: {cls?.name || '-'}</span>
+            </div>
           </div>
-
-          <div>
-            <h3 className="mb-1.5 font-display text-xs font-bold uppercase text-emerald-950">
-              C. Ketidakhadiran
-            </h3>
-            <table className="mb-3 w-full border-collapse border border-slate-400 text-[11px]">
-              <tbody>
-                <tr><td className="border border-slate-400 px-2 py-1">Sakit</td><td className="w-20 border border-slate-400 px-2 py-1 text-center tabular-nums">{att.sakit} hari</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Izin</td><td className="border border-slate-400 px-2 py-1 text-center tabular-nums">{att.izin} hari</td></tr>
-                <tr><td className="border border-slate-400 px-2 py-1">Tanpa Keterangan (Alpa)</td><td className="border border-slate-400 px-2 py-1 text-center tabular-nums">{att.alpa} hari</td></tr>
-              </tbody>
-            </table>
-            <div className="rounded border border-slate-400 p-2 text-[11px]">
-              <strong className="block">Keputusan:</strong>
-              {waliNote.decision}
+          <div className="col-span-5 space-y-0.5">
+            <div className="flex">
+              <span className="w-28 shrink-0 font-bold">Tahun Ajaran</span>
+              <span className="font-bold">: {db.settings.academicYear}</span>
+            </div>
+            <div className="flex">
+              <span className="w-28 shrink-0 font-bold">Semester</span>
+              <span className="font-bold">: {sem}</span>
             </div>
           </div>
         </div>
 
-        <h3 className="mb-1 font-display text-xs font-bold uppercase text-emerald-950">
-          D. Catatan Wali Kelas
-        </h3>
-        <div className="mb-6 min-h-[48px] border border-slate-400 p-2.5 text-[11px] italic">
-          “{waliNote.note}”
+        {/* Tabel Nilai Bilingual */}
+        <table className="mb-5 w-full border-collapse border border-black text-[11px] text-black">
+          <thead>
+            <tr className="bg-slate-50 font-bold">
+              <th rowSpan={2} className="w-8 border border-black px-1.5 py-1.5 text-center">
+                No
+              </th>
+              <th rowSpan={2} className="border border-black px-2 py-1.5 text-center">
+                Mata Pelajaran
+              </th>
+              <th colSpan={2} className="border border-black px-2 py-1 text-center">
+                Hasil Belajar
+              </th>
+              <th rowSpan={2} className="border border-black px-2 py-1.5 text-center">
+                Kitab/ <span className="font-arabic text-[13px]">الكتاب</span>
+              </th>
+              <th colSpan={2} className="border border-black px-2 py-1 text-center font-arabic text-[13px]">
+                نتائج التعلم
+              </th>
+              <th rowSpan={2} className="border border-black px-2 py-1.5 text-center font-arabic text-[13px]">
+                الفنون
+              </th>
+              <th rowSpan={2} className="w-9 border border-black px-1 py-1.5 text-center font-arabic text-[13px]">
+                النمرة
+              </th>
+            </tr>
+            <tr className="bg-slate-50 font-bold">
+              <th className="w-12 border border-black px-1.5 py-1 text-center">Angka</th>
+              <th className="border border-black px-2 py-1 text-center">Terbilang</th>
+              <th className="border border-black px-2 py-1 text-center font-arabic text-[13px]">اللفظ</th>
+              <th className="w-11 border border-black px-1.5 py-1 text-center font-arabic text-[13px]">الرقم</th>
+            </tr>
+          </thead>
+          <tbody>
+            {subjectRows.length === 0 ? (
+              <tr>
+                <td colSpan={9} className="border border-black px-3 py-4 text-center text-slate-600">
+                  Belum ada mata pelajaran terdaftar.
+                </td>
+              </tr>
+            ) : (
+              subjectRows.map((row, idx) => (
+                <tr key={row.subject.id}>
+                  <td className="border border-black px-1.5 py-2 text-center tabular-nums">
+                    {idx + 1}
+                  </td>
+                  <td className="border border-black px-2 py-2 uppercase">
+                    {row.subject.name}
+                  </td>
+                  <td className="border border-black px-1.5 py-2 text-center tabular-nums">
+                    {row.score !== null ? row.score : '-'}
+                  </td>
+                  <td className="border border-black px-2 py-2 text-center">
+                    {row.score !== null ? terbilangId(row.score) : '-'}
+                  </td>
+                  <td
+                    dir="rtl"
+                    className="border border-black px-2 py-2 text-center font-arabic text-[13px]"
+                  >
+                    {row.meta.kitab}
+                  </td>
+                  <td
+                    dir="rtl"
+                    className="border border-black px-2 py-2 text-center font-arabic text-[13px]"
+                  >
+                    {row.score !== null ? terbilangAr(row.score) : '-'}
+                  </td>
+                  <td className="border border-black px-1.5 py-2 text-center font-arabic text-[13px]">
+                    {row.score !== null ? toArabicDigits(row.score) : '-'}
+                  </td>
+                  <td
+                    dir="rtl"
+                    className="border border-black px-2 py-2 text-center font-arabic text-[13px]"
+                  >
+                    {row.meta.arabicName}
+                  </td>
+                  <td className="border border-black px-1.5 py-2 text-center font-arabic text-[13px]">
+                    {toArabicDigits(idx + 1)}
+                  </td>
+                </tr>
+              ))
+            )}
+            <tr>
+              <td className="border border-black px-1.5 py-2" />
+              <td className="border border-black px-2 py-2">Jumlah</td>
+              <td colSpan={2} className="border border-black px-2 py-2 text-center font-semibold tabular-nums">
+                {scoredRows.length > 0 ? totalScore : '-'}
+              </td>
+              <td className="border border-black px-2 py-2" />
+              <td colSpan={2} className="border border-black px-2 py-2 text-center font-arabic text-[13px]">
+                {scoredRows.length > 0 ? toArabicDigits(totalScore) : '-'}
+              </td>
+              <td className="border border-black px-2 py-2 text-center font-arabic text-[13px]">
+                الجملة
+              </td>
+              <td className="border border-black px-1.5 py-2" />
+            </tr>
+            <tr>
+              <td className="border border-black px-1.5 py-2" />
+              <td className="border border-black px-2 py-2">Rata-rata</td>
+              <td colSpan={2} className="border border-black px-2 py-2 text-center font-semibold tabular-nums">
+                {scoredRows.length > 0 ? avgScore : '-'}
+              </td>
+              <td className="border border-black px-2 py-2" />
+              <td colSpan={2} className="border border-black px-2 py-2 text-center font-arabic text-[13px]">
+                {scoredRows.length > 0 ? toArabicDigits(avgScore) : '-'}
+              </td>
+              <td className="border border-black px-2 py-2 text-center font-arabic text-[13px]">
+                متوسط
+              </td>
+              <td className="border border-black px-1.5 py-2" />
+            </tr>
+            <tr>
+              <td className="border border-black px-1.5 py-2" />
+              <td className="border border-black px-2 py-2">Peringkat</td>
+              <td colSpan={2} className="border border-black px-2 py-2 text-center font-medium">
+                {rank !== null ? `Ranking ${rank} dari ${classTotalStudents} santri` : '-'}
+              </td>
+              <td className="border border-black px-2 py-2" />
+              <td
+                colSpan={2}
+                dir="rtl"
+                className="border border-black px-2 py-2 text-center font-arabic text-[13px]"
+              >
+                {rank !== null
+                  ? `${toArabicDigits(rank)} من ${toArabicDigits(classTotalStudents)} طلاب`
+                  : '-'}
+              </td>
+              <td className="border border-black px-2 py-2 text-center font-arabic text-[13px]">
+                المرتبة
+              </td>
+              <td className="border border-black px-1.5 py-2" />
+            </tr>
+          </tbody>
+        </table>
+
+        {/* Kepribadian & Catatan Wali Kelas */}
+        <div className="mb-5 grid grid-cols-12 border border-black text-[11px] text-black">
+          <div className="col-span-5 border-r border-black">
+            <table className="h-full w-full border-collapse">
+              <thead>
+                <tr className="border-b border-black font-bold">
+                  <th className="w-8 border-r border-black px-1.5 py-1.5 text-center">No</th>
+                  <th colSpan={3} className="px-2 py-1.5 text-center">
+                    Kepribadian
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr className="border-b border-black">
+                  <td className="border-r border-black px-1.5 py-2.5 text-center">1</td>
+                  <td className="border-r border-black px-2 py-2.5">Adab dan Akhlaq</td>
+                  <td className="w-8 border-r border-black px-1.5 py-2.5 text-center font-bold">
+                    {adabGrade.letter}
+                  </td>
+                  <td className="px-2 py-2.5">{adabGrade.label}</td>
+                </tr>
+                <tr className="border-b border-black">
+                  <td className="border-r border-black px-1.5 py-2.5 text-center">2</td>
+                  <td className="border-r border-black px-2 py-2.5">Kedisiplinan</td>
+                  <td className="w-8 border-r border-black px-1.5 py-2.5 text-center font-bold">
+                    {disiplinGrade.letter}
+                  </td>
+                  <td className="px-2 py-2.5">{disiplinGrade.label}</td>
+                </tr>
+                <tr>
+                  <td className="border-r border-black px-1.5 py-2.5 text-center">3</td>
+                  <td className="border-r border-black px-2 py-2.5">Kerapian</td>
+                  <td className="w-8 border-r border-black px-1.5 py-2.5 text-center font-bold">
+                    {rapiGrade.letter}
+                  </td>
+                  <td className="px-2 py-2.5">{rapiGrade.label}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="col-span-7 flex flex-col">
+            <div className="border-b border-black px-3 py-1.5 text-center font-bold">
+              Catatan Wali Kelas
+            </div>
+            <div className="flex flex-1 flex-col justify-between p-3 text-[11.5px] leading-relaxed">
+              <p>{waliNote.note}</p>
+              <p className="mt-3 border-t border-dashed border-slate-300 pt-1.5 text-[10px] text-slate-700">
+                Ketidakhadiran: Sakit <strong className="tabular-nums">{att.sakit}</strong> hari · Izin{' '}
+                <strong className="tabular-nums">{att.izin}</strong> hari · Alpa{' '}
+                <strong className="tabular-nums">{att.alpa}</strong> hari
+              </p>
+            </div>
+          </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-4 pt-2 text-center text-[11px]">
+        {/* Keputusan & Tanggal Bilingual */}
+        <div className="mb-7 grid grid-cols-12 border border-black text-[11px] text-black">
+          <div className="col-span-8 border-r border-black px-3 py-2.5 leading-relaxed">
+            <p className="font-bold">Keputusan:</p>
+            <p>Berdasarkan pertimbangan dan ketentuan hasil belajar, peserta didik dinyatakan:</p>
+            {isNaik ? (
+              <p className="font-medium">
+                <strong>Naik Kelas</strong> / <span className="line-through">Tinggal Kelas</span> dan siap mengikuti tahapan pembelajaran selanjutnya.
+              </p>
+            ) : isTinggal ? (
+              <p className="font-medium">
+                <span className="line-through">Naik Kelas</span> / <strong>Tinggal Kelas</strong> untuk mengulang dan memperbaiki hasil belajar pada semester berikutnya.
+              </p>
+            ) : (
+              <p className="font-bold">{waliNote.decision}</p>
+            )}
+          </div>
+          <div className="col-span-4 flex flex-col text-center">
+            <div className="flex flex-1 items-center justify-center border-b border-black px-2 py-2 font-medium">
+              {dateIdStr}
+            </div>
+            <div
+              dir="rtl"
+              className="flex flex-1 items-center justify-center px-2 py-2 font-arabic text-[14px] font-bold"
+            >
+              {dateArStr}
+            </div>
+          </div>
+        </div>
+
+        {/* Tanda Tangan */}
+        <div className="grid grid-cols-3 gap-4 pt-1 text-center text-[11.5px] text-black">
           <div>
-            <p>Mengetahui,</p>
-            <p className="font-semibold">Orang Tua / Wali Santri</p>
-            <div className="h-14" />
-            <p className="font-semibold underline">({student.parentName})</p>
+            <p>Wali Santri</p>
+            <div className="h-20" />
+            <p className="font-semibold">
+              ( <span className="underline">{parentDisplay}</span> )
+            </p>
           </div>
           <div>
-            <p>&nbsp;</p>
-            <p className="font-semibold">Wali Kelas</p>
-            <div className="h-14" />
-            <p className="font-semibold underline">{waliName}</p>
+            <p>Wali Kelas</p>
+            <div className="h-20" />
+            <p className="font-bold underline">{waliDisplay}</p>
           </div>
           <div>
-            <p>{db.settings.city}, {todayStr}</p>
-            <p className="font-semibold">Kepala Pondok</p>
-            <div className="h-14" />
-            <p className="font-semibold underline">{db.settings.headmaster}</p>
+            <p>Kepala Madrasah</p>
+            <div className="h-20" />
+            <p className="font-bold underline">{db.settings.headmaster}</p>
           </div>
         </div>
       </div>
