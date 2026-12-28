@@ -1,7 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Account, Attendance, DatabaseSnapshot, DisciplineRecord, RecordType, Student } from '../lib/types';
-import { getWaliClass, makeId, sanitizeId } from '../lib/helpers';
+import {
+  calcAttendancePercent,
+  getWaliClass,
+  makeId,
+  sanitizeId,
+  SEMESTER_EFFECTIVE_DAYS,
+} from '../lib/helpers';
 import { Modal } from '../components/Modal';
 
 interface AttendanceViewProps {
@@ -166,6 +172,7 @@ export function AttendanceView({
                 <th className="px-3 py-3 text-center">Sakit</th>
                 <th className="px-3 py-3 text-center">Izin</th>
                 <th className="px-3 py-3 text-center">Alpa</th>
+                <th className="px-3 py-3 text-center">Kehadiran (%)</th>
                 <th className="px-3 py-3 text-center">Poin Kedisiplinan</th>
                 {canEdit && <th className="px-3 py-3 text-right">Aksi</th>}
               </tr>
@@ -173,6 +180,9 @@ export function AttendanceView({
             <tbody className="divide-y divide-slate-100">
               {visibleStudents.map((s) => {
                 const att = attMap.get(sanitizeId(`${s.id}_${sem}`));
+                const attPct = calcAttendancePercent(att);
+                const attTone =
+                  attPct >= 90 ? 'text-emerald-700' : attPct >= 75 ? 'text-sky-700' : 'text-amber-700';
                 const pts =
                   100 +
                   db.records
@@ -184,6 +194,9 @@ export function AttendanceView({
                     <td className="px-3 py-3 text-center font-mono text-xs tabular-nums">{att?.sakit ?? 0}</td>
                     <td className="px-3 py-3 text-center font-mono text-xs tabular-nums">{att?.izin ?? 0}</td>
                     <td className="px-3 py-3 text-center font-mono text-xs tabular-nums">{att?.alpa ?? 0}</td>
+                    <td className={`px-3 py-3 text-center font-mono text-sm font-bold tabular-nums ${attTone}`}>
+                      {attPct}%
+                    </td>
                     <td className={`px-3 py-3 text-center font-mono text-sm font-bold tabular-nums ${pts >= 100 ? 'text-emerald-700' : 'text-amber-700'}`}>
                       {pts}
                     </td>
@@ -204,6 +217,10 @@ export function AttendanceView({
             </tbody>
           </table>
         </div>
+        <p className="mt-3 text-xs text-slate-500">
+          Persentase kehadiran dihitung dari {SEMESTER_EFFECTIVE_DAYS} hari efektif per semester: (
+          {SEMESTER_EFFECTIVE_DAYS} − (Sakit + Izin + Alpa)) ÷ {SEMESTER_EFFECTIVE_DAYS} × 100% dan otomatis digunakan sebagai bobot Kehadiran 25% pada Nilai Akhir.
+        </p>
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -280,6 +297,12 @@ export function AttendanceView({
               <label className="mb-1 block text-xs font-semibold text-slate-700">Alpa</label>
               <input type="number" min={0} max={366} value={alpa} onChange={(e) => setAlpa(Number(e.target.value))} className="w-full rounded-xl border border-slate-300 px-2 py-2 text-center font-mono tabular-nums outline-none focus:border-[#064e3b]" />
             </div>
+          </div>
+          <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs">
+            <span className="font-medium text-emerald-900">Persentase Kehadiran</span>
+            <span className="font-mono text-sm font-bold text-emerald-900 tabular-nums">
+              {calcAttendancePercent({ sakit, izin, alpa })}%
+            </span>
           </div>
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setEditingAtt(null)} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700">

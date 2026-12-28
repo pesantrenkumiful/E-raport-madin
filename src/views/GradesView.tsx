@@ -1,7 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import { Lock, Pencil } from 'lucide-react';
-import { Account, DatabaseSnapshot, Grade, Student, Subject } from '../lib/types';
-import { autoDesc, calcFinalScore, getPredicate, getWaliClass, sanitizeId } from '../lib/helpers';
+import { Account, Attendance, DatabaseSnapshot, Grade, Student, Subject } from '../lib/types';
+import {
+  autoDesc,
+  calcAttendancePercent,
+  calcFinalScore,
+  getPredicate,
+  getWaliClass,
+  sanitizeId,
+  SEMESTER_EFFECTIVE_DAYS,
+} from '../lib/helpers';
 import { getSubjectsForClass } from '../lib/realSantriData';
 import { Modal } from '../components/Modal';
 
@@ -26,11 +34,8 @@ export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
   const [editingStudent, setEditingStudent] = useState<Student | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const [tugas, setTugas] = useState(80);
-  const [harian, setHarian] = useState(80);
   const [uts, setUts] = useState(80);
   const [uas, setUas] = useState(80);
-  const [praktik, setPraktik] = useState(80);
   const [desc, setDesc] = useState('');
 
   const sem = db.settings.semester;
@@ -66,19 +71,28 @@ export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
     return map;
   }, [db.grades]);
 
+  const attMap = useMemo(() => {
+    const map = new Map<string, Attendance>();
+    db.attendance.forEach((a) => map.set(a.id, a));
+    return map;
+  }, [db.attendance]);
+
+  function getStudentAtt(studentId: string) {
+    return attMap.get(sanitizeId(`${studentId}_${sem}`));
+  }
+
   function openGradeEditor(student: Student) {
     const key = sanitizeId(`${student.id}_${activeSubjectId}_${sem}`);
     const existing = gradeMap.get(key);
-    setTugas(existing?.tugas ?? 80);
-    setHarian(existing?.harian ?? 80);
     setUts(existing?.uts ?? 80);
     setUas(existing?.uas ?? 80);
-    setPraktik(existing?.praktik ?? 80);
     setDesc(existing?.desc ?? '');
     setEditingStudent(student);
   }
 
-  const liveScore = calcFinalScore({ tugas, harian, uts, uas, praktik });
+  const editingAtt = editingStudent ? getStudentAtt(editingStudent.id) : undefined;
+  const editingAttPct = calcAttendancePercent(editingAtt);
+  const liveScore = calcFinalScore({ uts, uas }, editingAttPct);
   const livePred = getPredicate(liveScore);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -87,17 +101,18 @@ export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
     setSaving(true);
     try {
       const id = sanitizeId(`${editingStudent.id}_${activeSubject.id}_${sem}`);
-      const finalScore = calcFinalScore({ tugas, harian, uts, uas, praktik });
+      const attPct = calcAttendancePercent(getStudentAtt(editingStudent.id));
+      const finalScore = calcFinalScore({ uts, uas }, attPct);
       const grade: Grade = {
         id,
         studentId: editingStudent.id,
         subjectId: activeSubject.id,
         semester: sem,
-        tugas: Number(tugas) || 0,
-        harian: Number(harian) || 0,
+        tugas: 0,
+        harian: attPct,
         uts: Number(uts) || 0,
         uas: Number(uas) || 0,
-        praktik: Number(praktik) || 0,
+        praktik: 0,
         desc: desc.trim() || autoDesc(activeSubject.name, finalScore),
       };
       await onSaveGrade(grade, editingStudent.name, activeSubject.name, finalScore);
@@ -178,11 +193,9 @@ export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
           <thead className="border-y border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
             <tr>
               <th className="px-3 py-3">Santri</th>
-              <th className="px-2 py-3 text-center">Tugas</th>
-              <th className="px-2 py-3 text-center">Harian</th>
+              <th className="px-2 py-3 text-center">Kehadiran</th>
               <th className="px-2 py-3 text-center">UTS</th>
               <th className="px-2 py-3 text-center">UAS</th>
-              <th className="px-2 py-3 text-center">Praktik</th>
               <th className="px-2 py-3 text-center">Akhir</th>
               <th className="px-2 py-3 text-center">Predikat</th>
               <th className="px-3 py-3">Deskripsi</th>
@@ -192,7 +205,7 @@ export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
           <tbody className="divide-y divide-slate-100">
             {students.length === 0 ? (
               <tr>
-                <td colSpan={10} className="px-3 py-10 text-center text-sm text-slate-500">
+                <td colSpan={8} className="px-3 py-10 text-center text-sm text-slate-500">
                   Belum ada santri di kelas ini.
                 </td>
               </tr>
@@ -200,7 +213,9 @@ export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
               students.map((s) => {
                 const key = sanitizeId(`${s.id}_${activeSubjectId}_${sem}`);
                 const g = gradeMap.get(key);
-                const akhir = g ? calcFinalScore(g) : 0;
+                const att = getStudentAtt(s.id);
+                const attPct = calcAttendancePercent(att);
+                const akhir = g ? calcFinalScore(g, attPct) : 0;
                 const pr = g ? getPredicate(akhir) : null;
                 return (
                   <tr key={s.id} className="transition hover:bg-slate-50/70">
@@ -208,11 +223,14 @@ export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
                       <div className="font-semibold text-slate-900">{s.name}</div>
                       <div className="font-mono text-[11px] text-slate-400">{s.nis}</div>
                     </td>
-                    <td className="px-2 py-3 text-center font-mono text-xs tabular-nums">{g?.tugas ?? '-'}</td>
-                    <td className="px-2 py-3 text-center font-mono text-xs tabular-nums">{g?.harian ?? '-'}</td>
+                    <td className="px-2 py-3 text-center">
+                      <div className="font-mono text-xs font-semibold text-emerald-800 tabular-nums">{attPct}%</div>
+                      <div className="font-mono text-[10px] text-slate-400 tabular-nums">
+                        S:{att?.sakit ?? 0} I:{att?.izin ?? 0} A:{att?.alpa ?? 0}
+                      </div>
+                    </td>
                     <td className="px-2 py-3 text-center font-mono text-xs tabular-nums">{g?.uts ?? '-'}</td>
                     <td className="px-2 py-3 text-center font-mono text-xs tabular-nums">{g?.uas ?? '-'}</td>
-                    <td className="px-2 py-3 text-center font-mono text-xs tabular-nums">{g?.praktik ?? '-'}</td>
                     <td className="px-2 py-3 text-center font-mono text-sm font-bold text-emerald-900 tabular-nums">
                       {g ? akhir : '-'}
                     </td>
@@ -240,7 +258,7 @@ export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
       </div>
 
       <p className="mt-4 text-xs text-slate-500">
-        Bobot Nilai Akhir: Tugas 15% · Harian 20% · UTS 20% · UAS 30% · Praktik 15%.
+        Bobot Nilai Akhir: Kehadiran 25% (otomatis dari Sakit/Izin/Alpa pada {SEMESTER_EFFECTIVE_DAYS} hari efektif/semester) · UTS 25% · UAS 50%.
       </p>
 
       <Modal
@@ -250,28 +268,28 @@ export function GradesView({ db, currentUser, onSaveGrade }: GradesViewProps) {
         maxWidthClass="max-w-lg"
       >
         <form onSubmit={handleSubmit} className="space-y-4 text-sm">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Tugas</label>
-              <input type="number" min={0} max={100} required value={tugas} onChange={(e) => setTugas(Number(e.target.value))} className="w-full rounded-xl border border-slate-300 px-2 py-2 text-center font-mono tabular-nums outline-none focus:border-[#064e3b]" />
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Kehadiran (25%)</label>
+              <div className="flex flex-col items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-center">
+                <span className="font-mono text-sm font-bold text-emerald-900 tabular-nums">{editingAttPct}%</span>
+                <span className="font-mono text-[10px] text-emerald-800/80 tabular-nums">
+                  S:{editingAtt?.sakit ?? 0} I:{editingAtt?.izin ?? 0} A:{editingAtt?.alpa ?? 0}
+                </span>
+              </div>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Harian</label>
-              <input type="number" min={0} max={100} required value={harian} onChange={(e) => setHarian(Number(e.target.value))} className="w-full rounded-xl border border-slate-300 px-2 py-2 text-center font-mono tabular-nums outline-none focus:border-[#064e3b]" />
+              <label className="mb-1 block text-xs font-semibold text-slate-700">UTS (25%)</label>
+              <input type="number" min={0} max={100} required value={uts} onChange={(e) => setUts(Number(e.target.value))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-center font-mono tabular-nums outline-none focus:border-[#064e3b]" />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">UTS</label>
-              <input type="number" min={0} max={100} required value={uts} onChange={(e) => setUts(Number(e.target.value))} className="w-full rounded-xl border border-slate-300 px-2 py-2 text-center font-mono tabular-nums outline-none focus:border-[#064e3b]" />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">UAS</label>
-              <input type="number" min={0} max={100} required value={uas} onChange={(e) => setUas(Number(e.target.value))} className="w-full rounded-xl border border-slate-300 px-2 py-2 text-center font-mono tabular-nums outline-none focus:border-[#064e3b]" />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Praktik</label>
-              <input type="number" min={0} max={100} required value={praktik} onChange={(e) => setPraktik(Number(e.target.value))} className="w-full rounded-xl border border-slate-300 px-2 py-2 text-center font-mono tabular-nums outline-none focus:border-[#064e3b]" />
+              <label className="mb-1 block text-xs font-semibold text-slate-700">UAS (50%)</label>
+              <input type="number" min={0} max={100} required value={uas} onChange={(e) => setUas(Number(e.target.value))} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-center font-mono tabular-nums outline-none focus:border-[#064e3b]" />
             </div>
           </div>
+          <p className="text-[11px] text-slate-500">
+            Nilai Kehadiran dihitung otomatis dari rekap Sakit, Izin, dan Alpa (basis {SEMESTER_EFFECTIVE_DAYS} hari efektif) di menu Kehadiran &amp; Disiplin.
+          </p>
 
           <div className={`flex items-center justify-between rounded-xl border px-4 py-2.5 text-xs ${livePred.bgClass}`}>
             <span className="font-medium text-slate-700">Nilai Akhir Otomatis</span>

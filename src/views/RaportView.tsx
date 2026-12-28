@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pencil, Printer, Search, X } from 'lucide-react';
 import { Account, DatabaseSnapshot, WaliNote } from '../lib/types';
-import { calcFinalScore, getWaliClass, sanitizeId } from '../lib/helpers';
+import { calcAttendancePercent, calcFinalScore, getWaliClass, sanitizeId } from '../lib/helpers';
 import { getSubjectsForClass } from '../lib/realSantriData';
 import {
   avgAkhlakGrade,
@@ -164,9 +164,13 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
   );
   const visibleSubjects = getSubjectsForClass(cls, db.subjects, gradedSubjectIds);
 
+  const attMap = new Map<string, (typeof db.attendance)[number]>();
+  db.attendance.forEach((a) => attMap.set(a.id, a));
+  const studentAttPct = calcAttendancePercent(att);
+
   const subjectRows = visibleSubjects.map((m) => {
     const g = gradeMap.get(sanitizeId(`${student.id}_${m.id}_${sem}`));
-    const score = g ? Math.round(calcFinalScore(g)) : null;
+    const score = g ? Math.round(calcFinalScore(g, studentAttPct)) : null;
     const meta = getArabicSubjectMeta(m.name);
     return { subject: m, grade: g, score, meta };
   });
@@ -177,12 +181,13 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
 
   // Compute class ranking based on total rounded score in this semester
   const rankPool = classStudents.map((st) => {
+    const stAttPct = calcAttendancePercent(attMap.get(sanitizeId(`${st.id}_${sem}`)));
     let sum = 0;
     let count = 0;
     visibleSubjects.forEach((m) => {
       const g = gradeMap.get(sanitizeId(`${st.id}_${m.id}_${sem}`));
       if (g) {
-        sum += Math.round(calcFinalScore(g));
+        sum += Math.round(calcFinalScore(g, stAttPct));
         count += 1;
       }
     });

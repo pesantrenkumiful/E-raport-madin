@@ -32,23 +32,35 @@ export function makeId(prefix: string): string {
   return sanitizeId(`${prefix}${Date.now()}_${rand}`);
 }
 
-export function calcFinalScore(g?: {
-  tugas: number;
-  harian: number;
-  uts: number;
-  uas: number;
-  praktik: number;
-}): number {
+export const SEMESTER_EFFECTIVE_DAYS = 120;
+
+export function calcAttendancePercent(
+  att?: { sakit?: number; izin?: number; alpa?: number },
+  totalDays: number = SEMESTER_EFFECTIVE_DAYS
+): number {
+  const safeTotal = Math.max(1, Number(totalDays) || SEMESTER_EFFECTIVE_DAYS);
+  const sakit = Math.max(0, Number(att?.sakit) || 0);
+  const izin = Math.max(0, Number(att?.izin) || 0);
+  const alpa = Math.max(0, Number(att?.alpa) || 0);
+  const absent = sakit + izin + alpa;
+  const pct = ((safeTotal - absent) / safeTotal) * 100;
+  return Math.max(0, Math.min(100, Math.round(pct * 10) / 10));
+}
+
+export function calcFinalScore(
+  g?: {
+    tugas?: number;
+    harian?: number;
+    uts: number;
+    uas: number;
+    praktik?: number;
+  },
+  attendancePercent?: number
+): number {
   if (!g) return 0;
-  const n = (v: number) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-  return Math.round(
-    (n(g.tugas) * 0.15 +
-      n(g.harian) * 0.2 +
-      n(g.uts) * 0.2 +
-      n(g.uas) * 0.3 +
-      n(g.praktik) * 0.15) *
-      10
-  ) / 10;
+  const n = (v: number | undefined) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const kehadiran = attendancePercent !== undefined ? n(attendancePercent) : n(g.harian);
+  return Math.round((kehadiran * 0.25 + n(g.uts) * 0.25 + n(g.uas) * 0.5) * 10) / 10;
 }
 
 export function getPredicate(score: number): {

@@ -27,7 +27,7 @@ import {
   YAxis,
 } from 'recharts';
 import { Account, Announcement, DatabaseSnapshot, ViewId } from '../lib/types';
-import { calcFinalScore, getPredicate } from '../lib/helpers';
+import { calcAttendancePercent, calcFinalScore, getPredicate, sanitizeId } from '../lib/helpers';
 import { Modal } from '../components/Modal';
 
 interface DashboardViewProps {
@@ -64,11 +64,23 @@ export function DashboardView({
     return db.grades.filter((g) => studentIds.has(g.studentId) && subjectIds.has(g.subjectId));
   }, [db.grades, db.students, db.subjects]);
 
+  const attMap = useMemo(() => {
+    const map = new Map<string, (typeof db.attendance)[number]>();
+    db.attendance.forEach((a) => map.set(a.id, a));
+    return map;
+  }, [db.attendance]);
+
+  const gradeScore = useMemo(
+    () => (g: (typeof db.grades)[number]) =>
+      calcFinalScore(g, calcAttendancePercent(attMap.get(sanitizeId(`${g.studentId}_${g.semester}`)))),
+    [attMap]
+  );
+
   const avgAll = useMemo(() => {
     if (validGrades.length === 0) return '0.0';
-    const sum = validGrades.reduce((acc, g) => acc + calcFinalScore(g), 0);
+    const sum = validGrades.reduce((acc, g) => acc + gradeScore(g), 0);
     return (sum / validGrades.length).toFixed(1);
-  }, [validGrades]);
+  }, [validGrades, gradeScore]);
 
   const activeStudentsCount = useMemo(
     () => db.students.filter((s) => s.status === 'Aktif').length,
@@ -80,16 +92,16 @@ export function DashboardView({
       const studentIds = new Set(db.students.filter((s) => s.classId === c.id).map((s) => s.id));
       const classGrades = validGrades.filter((g) => studentIds.has(g.studentId));
       const avg = classGrades.length
-        ? Number((classGrades.reduce((sum, g) => sum + calcFinalScore(g), 0) / classGrades.length).toFixed(1))
+        ? Number((classGrades.reduce((sum, g) => sum + gradeScore(g), 0) / classGrades.length).toFixed(1))
         : 0;
       return { name: c.name, rataRata: avg };
     });
-  }, [db.classes, db.students, validGrades]);
+  }, [db.classes, db.students, validGrades, gradeScore]);
 
   const predicateChartData = useMemo(() => {
     const counts = { A: 0, B: 0, C: 0, D: 0 };
     validGrades.forEach((g) => {
-      const p = getPredicate(calcFinalScore(g)).p;
+      const p = getPredicate(gradeScore(g)).p;
       counts[p] += 1;
     });
     return [
@@ -98,7 +110,7 @@ export function DashboardView({
       { name: 'Predikat C', value: counts.C },
       { name: 'Predikat D', value: counts.D },
     ];
-  }, [validGrades]);
+  }, [validGrades, gradeScore]);
 
   async function submitAnnouncement(e: React.FormEvent) {
     e.preventDefault();
