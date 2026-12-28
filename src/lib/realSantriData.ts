@@ -73,6 +73,75 @@ export const REAL_SUBJECTS: Subject[] = [
   { id: 'm_blg', code: 'BLG', name: 'Balaghah', kkm: 70 },
 ];
 
+// Pemetaan resmi mata pelajaran sesuai Jadwal Ujian Awwaliyah & Wustho 2026/2027
+export const CLASS_SUBJECT_IDS: Record<string, string[]> = {
+  c_1a_aww: ['m_fqh', 'm_tjw', 'm_alq', 'm_shrf', 'm_thd'],
+  c_1b_aww: ['m_alq', 'm_fqh', 'm_thd', 'm_shrf', 'm_tjw'],
+  c_2a_aww: ['m_fqh', 'm_alq', 'm_shrf', 'm_nhw', 'm_fqhp', 'm_bta'],
+  c_2b_aww: ['m_nhw', 'm_shrf', 'm_alq', 'm_fqh', 'm_fqhp', 'm_bta'],
+  c_3a_aww: ['m_fqh', 'm_nhw', 'm_alq', 'm_fqhp', 'm_shrf', 'm_bta'],
+  c_3b_aww: ['m_fqh', 'm_nhw', 'm_alq', 'm_fqhp', 'm_shrf', 'm_bta'],
+  c_1_wus: ['m_tfs', 'm_fqhm', 'm_fqh', 'm_hds', 'm_nhw', 'm_trk'],
+  c_2_wus: ['m_ufqh', 'm_blg', 'm_nhw', 'm_mfqh', 'm_trk', 'm_hds'],
+  c_3_wus: ['m_blg', 'm_ufqh', 'm_hds', 'm_mfqh', 'm_nhw', 'm_trk'],
+};
+
+const REAL_SUBJECT_NAME_BY_ID = new Map<string, string>(
+  REAL_SUBJECTS.map((m) => [m.id, m.name.toLowerCase()])
+);
+
+function resolveScheduleClassKey(cls?: ClassRoom | null): string | null {
+  if (!cls) return null;
+  if (CLASS_SUBJECT_IDS[cls.id]) return cls.id;
+  const name = (cls.name || '').toLowerCase().replace(/\s+/g, '');
+  const level = (cls.level || '').toLowerCase();
+  if (name.includes('1a') && (name.includes('aww') || level.includes('aww'))) return 'c_1a_aww';
+  if (name.includes('1b') && (name.includes('aww') || level.includes('aww'))) return 'c_1b_aww';
+  if (name.includes('2a') && (name.includes('aww') || level.includes('aww'))) return 'c_2a_aww';
+  if (name.includes('2b') && (name.includes('aww') || level.includes('aww'))) return 'c_2b_aww';
+  if (name.includes('3a') && (name.includes('aww') || level.includes('aww'))) return 'c_3a_aww';
+  if (name.includes('3b') && (name.includes('aww') || level.includes('aww'))) return 'c_3b_aww';
+  if ((name.includes('1wus') || name === '1' || name.startsWith('iwus')) && (name.includes('wus') || level.includes('wus'))) return 'c_1_wus';
+  if ((name.includes('2wus') || name === '2' || name.startsWith('iiwus')) && (name.includes('wus') || level.includes('wus'))) return 'c_2_wus';
+  if ((name.includes('3wus') || name === '3' || name.startsWith('iiiwus')) && (name.includes('wus') || level.includes('wus'))) return 'c_3_wus';
+  return null;
+}
+
+export function getSubjectsForClass(
+  cls: ClassRoom | null | undefined,
+  allSubjects: Subject[],
+  extraSubjectIds?: Set<string>
+): Subject[] {
+  const key = resolveScheduleClassKey(cls);
+  if (!key) return allSubjects;
+
+  const targetIds = CLASS_SUBJECT_IDS[key];
+  const byId = new Map(allSubjects.map((m) => [m.id, m]));
+  const byName = new Map(allSubjects.map((m) => [m.name.trim().toLowerCase(), m]));
+  const result: Subject[] = [];
+  const usedIds = new Set<string>();
+
+  for (const tid of targetIds) {
+    const found =
+      byId.get(tid) || byName.get(REAL_SUBJECT_NAME_BY_ID.get(tid) || '');
+    if (found && !usedIds.has(found.id)) {
+      result.push(found);
+      usedIds.add(found.id);
+    }
+  }
+
+  if (extraSubjectIds && extraSubjectIds.size > 0) {
+    for (const m of allSubjects) {
+      if (extraSubjectIds.has(m.id) && !usedIds.has(m.id)) {
+        result.push(m);
+        usedIds.add(m.id);
+      }
+    }
+  }
+
+  return result.length > 0 ? result : allSubjects;
+}
+
 type RawRosterEntry = [nis: string, name: string];
 
 const ROSTER_BY_CLASS: { classId: string; entries: RawRosterEntry[] }[] = [

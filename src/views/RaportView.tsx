@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Pencil, Printer, Search, X } from 'lucide-react';
 import { Account, DatabaseSnapshot, WaliNote } from '../lib/types';
 import { calcFinalScore, sanitizeId } from '../lib/helpers';
+import { getSubjectsForClass } from '../lib/realSantriData';
 import {
   avgAkhlakGrade,
   formatArabicDate,
@@ -133,16 +134,13 @@ export function RaportView({ db, currentUser, onSaveWaliNote }: RaportViewProps)
   const classStudents = db.students.filter((s) => s.classId === student.classId);
   const classStudentIds = new Set(classStudents.map((s) => s.id));
 
-  // Show subjects that have grades in this class & semester; fall back to all subjects if none graded yet
+  // Show subjects mapped to this student's class (plus any subject with grades recorded in this class & semester)
   const gradedSubjectIds = new Set(
     db.grades
       .filter((g) => g.semester === sem && classStudentIds.has(g.studentId))
       .map((g) => g.subjectId)
   );
-  const visibleSubjects =
-    gradedSubjectIds.size > 0
-      ? db.subjects.filter((m) => gradedSubjectIds.has(m.id))
-      : db.subjects;
+  const visibleSubjects = getSubjectsForClass(cls, db.subjects, gradedSubjectIds);
 
   const subjectRows = visibleSubjects.map((m) => {
     const g = gradeMap.get(sanitizeId(`${student.id}_${m.id}_${sem}`));

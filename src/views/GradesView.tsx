@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Lock, Pencil } from 'lucide-react';
 import { DatabaseSnapshot, Grade, Student, Subject } from '../lib/types';
 import { autoDesc, calcFinalScore, getPredicate, sanitizeId } from '../lib/helpers';
+import { getSubjectsForClass } from '../lib/realSantriData';
 import { Modal } from '../components/Modal';
 
 interface GradesViewProps {
@@ -27,13 +28,21 @@ export function GradesView({ db, onSaveGrade }: GradesViewProps) {
   const activeClassId = db.classes.some((c) => c.id === selectedClass)
     ? selectedClass
     : db.classes[0]?.id || '';
-  const activeSubjectId = db.subjects.some((m) => m.id === selectedSubject)
+  const activeClass = useMemo(
+    () => db.classes.find((c) => c.id === activeClassId),
+    [db.classes, activeClassId]
+  );
+  const classSubjects = useMemo(
+    () => getSubjectsForClass(activeClass, db.subjects),
+    [activeClass, db.subjects]
+  );
+  const activeSubjectId = classSubjects.some((m) => m.id === selectedSubject)
     ? selectedSubject
-    : db.subjects[0]?.id || '';
+    : classSubjects[0]?.id || '';
 
   const activeSubject: Subject | undefined = useMemo(
-    () => db.subjects.find((m) => m.id === activeSubjectId),
-    [db.subjects, activeSubjectId]
+    () => classSubjects.find((m) => m.id === activeSubjectId),
+    [classSubjects, activeSubjectId]
   );
 
   const students = useMemo(
@@ -109,13 +118,15 @@ export function GradesView({ db, onSaveGrade }: GradesViewProps) {
             </select>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-600">Mata Pelajaran</label>
+            <label className="mb-1 block text-xs font-semibold text-slate-600">
+              Mata Pelajaran ({classSubjects.length})
+            </label>
             <select
               value={activeSubjectId}
               onChange={(e) => setSelectedSubject(e.target.value)}
               className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-[#064e3b]"
             >
-              {db.subjects.map((m) => (
+              {classSubjects.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} (KKM {m.kkm})
                 </option>

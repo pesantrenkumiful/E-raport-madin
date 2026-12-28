@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BookOpen, Pencil, Plus, School, Search, Trash2, Upload, Users, X } from 'lucide-react';
 import { Account, ClassRoom, DatabaseSnapshot, Subject, Teacher } from '../lib/types';
 import { makeId } from '../lib/helpers';
-import { REAL_SUBJECTS, REAL_TEACHERS } from '../lib/realSantriData';
+import { getSubjectsForClass, REAL_SUBJECTS, REAL_TEACHERS } from '../lib/realSantriData';
 import { Modal } from '../components/Modal';
 
 interface ClassesViewProps {
@@ -225,13 +225,20 @@ export function ClassesView({
           )}
         </div>
         <div className="divide-y divide-slate-100">
-          {db.classes.map((c) => (
+          {db.classes.map((c) => {
+            const clsSubjects = getSubjectsForClass(c, db.subjects);
+            return (
             <div key={c.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-              <div>
+              <div className="min-w-0">
                 <div className="text-sm font-semibold text-slate-900">{c.name}</div>
                 <div className="text-xs text-slate-500">
                   {c.level} · Wali: {teacherMap.get(c.waliId) || '-'}
                 </div>
+                {clsSubjects.length > 0 && (
+                  <div className="mt-0.5 text-[11px] text-emerald-800/90">
+                    {clsSubjects.length} mapel: {clsSubjects.map((m) => m.name).join(', ')}
+                  </div>
+                )}
               </div>
               {isAdmin && (
                 <div className="inline-flex shrink-0 items-center gap-1">
@@ -256,7 +263,8 @@ export function ClassesView({
                 </div>
               )}
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
